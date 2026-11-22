@@ -20,6 +20,8 @@ export const SCORE_POS = { x: 195, y: 110 };
 export const RECORD_POS = { x: 195, y: 146 };
 export const ORANGE_COUNTER = { x: 302, y: 56, w: 76, h: 32 };
 export const RESTART_BUTTON = { x: 12, y: 56, w: 32, h: 32 };
+export const HELP_BUTTON = { x: 52, y: 56, w: 32, h: 32 };
+export const CAPTION_POS = { x: 195, y: 208 };
 
 export const TONE_NAMES = ['areia', 'caramelo', 'canela', 'castanho'] as const;
 export type Pose = 'parada' | 'relax' | 'susto' | 'dormindo';

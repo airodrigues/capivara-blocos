@@ -1,9 +1,9 @@
 import { Container, Graphics, Rectangle, Sprite, Text, type FederatedPointerEvent } from 'pixi.js';
-import { Game, SIZE, fullLines, occupancy, place, type GameSnapshot, type MoveResult, type Piece } from '../core';
+import { Game, SIZE, TUTORIAL_MOVE, fullLines, occupancy, place, tutorialSnapshot, type GameSnapshot, type MoveResult, type Piece } from '../core';
 import type { Textures } from './assets';
 import { CapyTile } from './capyTile';
 import {
-  BOARD_FRAME, CELL, COLORS, DRAG_LIFT, GRID_X, GRID_Y, H, ORANGE_COUNTER, RECORD_POS, RESTART_BUTTON, SCORE_POS, STEP,
+  BOARD_FRAME, CAPTION_POS, CELL, COLORS, DRAG_LIFT, GRID_X, GRID_Y, H, HELP_BUTTON, ORANGE_COUNTER, RECORD_POS, RESTART_BUTTON, SCORE_POS, STEP,
   TRAY, TRAY_CENTERS, TRAY_SCALE, W, cellX, cellY, type Pose,
 } from './layout';
 import { Tweens, ease } from './tween';
@@ -11,6 +11,9 @@ import { Tweens, ease } from './tween';
 const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 const SAVE_KEY = 'capivara-blocos.partida';
 const RECORD_KEY = 'capivara-blocos.recorde';
+const TUTORIAL_KEY = 'capivara-blocos.tutorial-visto';
+const CAPTION_DRAG = 'Arraste a peça até completar a linha';
+const CAPTION_RULE = 'Linha ou coluna cheia some.\nO resto fica onde está.';
 const SLEEP_AFTER_MS = 20000;
 const SCARED_OCCUPANCY = 0.75;
 /** Maior lado, em pontos, que uma peca pode ter na bandeja. */
@@ -26,6 +29,17 @@ function label(text: string, size: number, color: number, weight: '400' | '600' 
 }
 
 const fmt = (n: number) => Math.round(n).toLocaleString('pt-BR');
+const newSeed = () => (Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0;
+
+/** Texto de varias linhas, centralizado, que quebra na largura dada. */
+function paragraph(text: string, size: number, color: number, width: number, weight: '400' | '600' | '700' = '600'): Text {
+  const t = label(text, size, color, weight);
+  t.style.wordWrap = true;
+  t.style.wordWrapWidth = width;
+  t.style.align = 'center';
+  t.style.lineHeight = Math.round(size * 1.3);
+  return t;
+}
 
 function storageGet(key: string): string | null {
   try {
@@ -101,6 +115,14 @@ export class GameView {
   private orangeText = label('0', 16, COLORS.ink, '700');
   private comboText = label('', 16, COLORS.orange, '700');
 
+  /** Partida de estreia: 'drag' espera a jogada guiada; 'explain' mostra a regra logo depois dela. */
+  private tutorial: 'drag' | 'explain' | null = null;
+  private hintLayer = new Container();
+  private hand = new Graphics();
+  private targetHint = new Graphics();
+  private caption = paragraph('', 17, COLORS.ink, 330, '700');
+  private handClock = 0;
+
   constructor(private tex: Textures, stage: Container) {
     this.record = Number(storageGet(RECORD_KEY) ?? 0) || 0;
     this.game = this.loadOrNew();
@@ -111,8 +133,9 @@ export class GameView {
     this.buildHud();
     this.buildTrayZones();
     // camadas so de desenho nao participam do toque; sem isso uma capivara taparia a zona de arrastar atras dela
-    for (const layer of [this.boardLayer, this.ghost, this.trayLayer, this.fxLayer, this.dragLayer]) layer.eventMode = 'none';
-    this.root.addChild(this.boardLayer, this.ghost, this.trayLayer, this.fxLayer, this.dragLayer, this.overlay);
+    this.buildHints();
+    for (const layer of [this.boardLayer, this.ghost, this.trayLayer, this.fxLayer, this.dragLayer, this.hintLayer]) layer.eventMode = 'none';
+    this.root.addChild(this.boardLayer, this.ghost, this.trayLayer, this.fxLayer, this.dragLayer, this.hintLayer, this.overlay);
     stage.addChild(this.root);
 
     stage.eventMode = 'static';
@@ -124,6 +147,7 @@ export class GameView {
     this.syncBoard();
     this.fillTray(false);
     this.refreshHud();
+    if (this.tutorial === 'drag') this.setCaption(CAPTION_DRAG);
     if (this.game.over) this.showGameOver();
   }
 
@@ -139,7 +163,12 @@ export class GameView {
         /* partida salva invalida: comeca outra */
       }
     }
-    return new Game((Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0);
+    // primeira vez neste aparelho: partida de estreia, com uma jogada guiada
+    if (storageGet(TUTORIAL_KEY) !== '1') {
+      this.tutorial = 'drag';
+      return Game.restore(tutorialSnapshot(newSeed()));
+    }
+    return new Game(newSeed());
   }
 
   private buildBackground(): void {
@@ -191,7 +220,36 @@ export class GameView {
     const restartIcon = label('↻', 20, COLORS.ink, '700');
     restartIcon.position.set(RESTART_BUTTON.x + RESTART_BUTTON.w / 2, RESTART_BUTTON.y + RESTART_BUTTON.h / 2);
 
-    this.root.addChild(this.scoreText, this.recordText, this.comboText, pill, this.orangeText, restart, restartIcon);
+    const help = new Graphics();
+    help.roundRect(HELP_BUTTON.x, HELP_BUTTON.y, HELP_BUTTON.w, HELP_BUTTON.h, 10).fill(COLORS.white);
+    help.eventMode = 'static';
+    help.cursor = 'pointer';
+    help.hitArea = new Rectangle(HELP_BUTTON.x - 2, HELP_BUTTON.y - 6, HELP_BUTTON.w + 8, HELP_BUTTON.h + 12);
+    help.on('pointertap', () => this.showHelp());
+    const helpIcon = label('?', 20, COLORS.ink, '700');
+    helpIcon.position.set(HELP_BUTTON.x + HELP_BUTTON.w / 2, HELP_BUTTON.y + HELP_BUTTON.h / 2);
+
+    this.root.addChild(this.scoreText, this.recordText, this.comboText, pill, this.orangeText, restart, restartIcon, help, helpIcon);
+  }
+
+  private buildHints(): void {
+    this.caption.position.set(CAPTION_POS.x, CAPTION_POS.y);
+    this.caption.alpha = 0;
+    // "dedo": um circulo branco com contorno, que mostra o caminho do arrasto
+    this.hand.circle(0, 0, 14).fill({ color: COLORS.white, alpha: 0.95 }).stroke({ width: 3, color: COLORS.ink });
+    this.hand.circle(0, 0, 4).fill(COLORS.ink);
+    this.hand.visible = false;
+    this.hintLayer.addChild(this.targetHint, this.caption, this.hand);
+  }
+
+  private setCaption(text: string): void {
+    if (text === '') {
+      const a0 = this.caption.alpha;
+      this.tweens.add(250, (p) => (this.caption.alpha = a0 * (1 - p)));
+      return;
+    }
+    this.caption.text = text;
+    this.tweens.add(250, (p) => (this.caption.alpha = p));
   }
 
   private buildTrayZones(): void {
@@ -284,6 +342,8 @@ export class GameView {
     d.col = Math.round((cx - d.view.pxW / 2 - GRID_X) / STEP);
     d.row = Math.round((cy - d.view.pxH / 2 - GRID_Y) / STEP);
     d.valid = this.game.canPlay(d.index, d.col, d.row);
+    // na jogada guiada so vale o lugar que fecha a linha
+    if (this.tutorial === 'drag' && (d.col !== TUTORIAL_MOVE.col || d.row !== TUTORIAL_MOVE.row)) d.valid = false;
     this.drawGhost();
   }
 
@@ -329,6 +389,18 @@ export class GameView {
 
   private applyResult(result: MoveResult, center: { x: number; y: number }): void {
     this.syncBoard();
+
+    if (this.tutorial === 'explain') {
+      this.tutorial = null;
+      this.setCaption('');
+    } else if (this.tutorial === 'drag') {
+      // a jogada guiada foi feita: mostra a regra e nao repete a estreia neste aparelho
+      this.tutorial = 'explain';
+      storageSet(TUTORIAL_KEY, '1');
+      this.targetHint.clear();
+      this.hand.visible = false;
+      this.tweens.after(550, () => this.setCaption(CAPTION_RULE));
+    }
 
     // capivaras recem-encaixadas amassam ao cair na agua
     for (const cell of result.placed) {
@@ -421,7 +493,7 @@ export class GameView {
   // ---------- fim de partida ----------
 
   private showGameOver(): void {
-    this.overlay.removeChildren().forEach((c) => c.destroy({ children: true }));
+    this.closeOverlay();
     const dim = new Graphics();
     dim.rect(0, 0, W, H).fill({ color: 0x1d2a30, alpha: 0.6 });
     dim.eventMode = 'static';
@@ -446,9 +518,71 @@ export class GameView {
     this.tweens.add(220, (p) => (this.overlay.alpha = p));
   }
 
-  newGame(): void {
+  /** Painel "Como jogar": a regra em tres frases, com um antes e depois da limpeza. */
+  private showHelp(): void {
+    if (this.overlay.children.length > 0) return;
+    const dim = new Graphics();
+    dim.rect(0, 0, W, H).fill({ color: 0x1d2a30, alpha: 0.6 });
+    dim.eventMode = 'static';
+    const panel = new Graphics();
+    panel.roundRect(30, 214, 330, 416, 24).fill(COLORS.white);
+    panel.eventMode = 'none';
+    const title = label('Como jogar', 24, COLORS.ink, '700');
+    title.position.set(195, 252);
+
+    // antes e depois: a linha cheia some, as capivaras de cima ficam no lugar
+    const art = new Graphics();
+    art.eventMode = 'none';
+    const mini = (ox: number, bottomFull: boolean) => {
+      for (let r = 0; r < 3; r++) {
+        for (let c = 0; c < 4; c++) {
+          const x = ox + c * 26;
+          const y = 286 + r * 26;
+          art.roundRect(x, y, 24, 24, 5).fill(r === 2 && bottomFull ? 0xfff3b0 : 0x8ed1e6);
+          const capy = (r === 2 && bottomFull) || (r === 1 && (c === 1 || c === 2)) || (r === 0 && c === 2);
+          if (capy) art.circle(x + 12, y + 13, 8).fill(0xb57e48);
+        }
+      }
+    };
+    mini(66, true);
+    mini(222, false);
+    const arrow = label('→', 26, COLORS.inkSoft, '700');
+    arrow.position.set(195, 324);
+
+    const lines = [
+      'Arraste as peças para o tabuleiro.',
+      'Linha ou coluna cheia some. O resto fica onde está: nada desce.',
+      'A partida acaba quando nenhuma peça cabe.',
+    ].map((text, i) => {
+      const t = paragraph(text, 15, COLORS.ink, 280, '600');
+      t.position.set(195, 400 + i * 56);
+      return t;
+    });
+
+    const button = new Graphics();
+    button.roundRect(95, 562, 200, 48, 24).fill(COLORS.orange);
+    button.eventMode = 'static';
+    button.cursor = 'pointer';
+    button.on('pointertap', () => this.closeOverlay());
+    const buttonText = label('Entendi', 18, COLORS.white, '700');
+    buttonText.position.set(195, 586);
+
+    this.overlay.addChild(dim, panel, title, art, arrow, ...lines, button, buttonText);
+    this.overlay.alpha = 0;
+    this.tweens.add(200, (p) => (this.overlay.alpha = p));
+  }
+
+  private closeOverlay(): void {
     this.overlay.removeChildren().forEach((c) => c.destroy({ children: true }));
-    this.game = new Game((Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0);
+  }
+
+  newGame(): void {
+    this.closeOverlay();
+    this.tutorial = null;
+    this.targetHint.clear();
+    this.hand.visible = false;
+    this.setCaption('');
+    this.game = new Game(newSeed());
     this.shownScore = 0;
     this.drag = null;
     this.ghost.clear();
@@ -458,6 +592,34 @@ export class GameView {
     this.fillTray(true);
     this.save();
     this.refreshHud();
+  }
+
+  // ---------- dicas da partida de estreia ----------
+
+  /** Na jogada guiada: o lugar de destino pulsa e o "dedo" percorre o caminho do arrasto. */
+  private animateHints(ms: number): void {
+    if (this.tutorial !== 'drag') return;
+    const pulse = 0.3 + 0.2 * Math.sin((this.time / 900) * Math.PI * 2);
+    this.targetHint.clear();
+    for (let i = 0; i < 3; i++) {
+      this.targetHint.roundRect(cellX(TUTORIAL_MOVE.col + i), cellY(TUTORIAL_MOVE.row), CELL, CELL, 6).fill({ color: COLORS.white, alpha: pulse });
+    }
+
+    if (this.drag) {
+      this.hand.visible = false;
+      this.handClock = 0;
+      return;
+    }
+    this.handClock += ms;
+    const t = (this.handClock % 1800) / 1800;
+    const [sx, sy] = TRAY_CENTERS[TUTORIAL_MOVE.tray];
+    // o dedo termina abaixo do destino, porque a peca fica acima dele
+    const ex = cellX(TUTORIAL_MOVE.col) + (2 * STEP + CELL) / 2;
+    const ey = cellY(TUTORIAL_MOVE.row) + CELL + DRAG_LIFT;
+    const k = t < 0.15 ? 0 : t > 0.75 ? 1 : ease.out((t - 0.15) / 0.6);
+    this.hand.visible = true;
+    this.hand.position.set(sx + (ex - sx) * k, sy + (ey - sy) * k);
+    this.hand.alpha = t < 0.1 ? t / 0.1 : t > 0.85 ? Math.max(0, 1 - (t - 0.85) / 0.15) : 1;
   }
 
   // ---------- relogio ----------
@@ -471,6 +633,8 @@ export class GameView {
       this.sleeping = true;
       this.syncBoard();
     }
+
+    this.animateHints(ms);
 
     for (const row of this.tiles) for (const tile of row) if (tile.visible) tile.animate(ms, this.time);
     for (const view of this.trayViews) if (view && !view.destroyed) for (const tile of view.tiles) tile.animate(ms, this.time);

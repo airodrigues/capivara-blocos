@@ -32,10 +32,11 @@ SINGLE=1 npx vite build --outDir dist-single   # gera um único index.html com t
 - Prévia do encaixe, brilho da fileira que vai fechar, capivara que pisca, boia, se assusta com o tabuleiro cheio e dorme após 20 s sem toque.
 - Recorde e partida em andamento guardados no navegador.
 - `replay(seed, moves)` refaz a partida a partir da semente e das jogadas (base da conferência de placar no servidor).
+- Partida de estreia: na primeira abertura, uma linha quase cheia e uma jogada guiada mostram a regra ("linha ou coluna cheia some, o resto fica onde está"). O botão "?" reabre a explicação.
 
 ## O que ficou fora
 
-Banho do Dia, servidor, amigos, loja, missões, ajudas (reviver, troca, chuveirada), som, primeiros 60 segundos roteirizados e anúncios.
+Banho do Dia, servidor, amigos, loja, missões, ajudas (reviver, troca, chuveirada), som e anúncios.
 
 ## Diferenças em relação à especificação
 

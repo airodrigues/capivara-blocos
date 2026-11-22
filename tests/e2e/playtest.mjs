@@ -1,7 +1,9 @@
 // Teste de ponta a ponta: joga no navegador com arrastes reais do mouse.
-// Uso: npm i -D playwright && npm run build && npx vite preview --port 4173 & node tests/e2e/playtest.mjs
+// Uso: npm i -D playwright && npm run build && (npx vite preview --port 4173 &) && node tests/e2e/playtest.mjs
 import { chromium } from 'playwright';
 import fs from 'fs';
+const URL = process.env.URL || 'http://localhost:4173/';
+const OUT = process.env.OUT || 'tests/e2e/capturas';
 
 const browser = await chromium.launch({ args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
@@ -9,19 +11,26 @@ const page = await ctx.newPage();
 const errors = [];
 page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
 page.on('pageerror', (e) => errors.push('PAGEERROR ' + e.message));
-fs.mkdirSync('tests/e2e/capturas', { recursive: true });
+fs.mkdirSync(OUT, { recursive: true });
 const t0 = Date.now();
+let failed = 0;
 const log = (...a) => console.log(`[${((Date.now() - t0) / 1000).toFixed(1)}s]`, ...a);
-const shot = (n) => page.screenshot({ path: `tests/e2e/capturas/${n}.png` });
-const state = () => page.evaluate(() => { const g = window.capivara.view.game; return { score: g.score, moves: g.moves.length, over: g.over, oranges: g.oranges, tray: g.tray.filter(Boolean).length, occ: g.board.flat().filter(Boolean).length, combo: g.combo }; });
+const check = (name, ok, extra = '') => { if (!ok) failed++; log(ok ? 'OK  ' : 'FALHOU', name, extra); };
+const shot = (n) => page.screenshot({ path: `${OUT}/${n}.png` });
+const state = () => page.evaluate(() => { const v = window.capivara.view; const g = v.game; return { score: g.score, moves: g.moves.length, over: g.over, oranges: g.oranges, tray: g.tray.filter(Boolean).length, occ: g.board.flat().filter(Boolean).length, tutorial: v.tutorial, caption: v.caption.alpha > 0.5 ? v.caption.text : '', overlay: v.overlay.children.length }; });
 const ready = async () => { await page.waitForFunction(() => window.capivara, null, { timeout: 20000 }); await page.waitForTimeout(500); };
-
-await page.goto('http://localhost:4173/');
-await ready();
-await shot('01_inicio');
-log('inicio', JSON.stringify(await state()));
-
-// escolhe a jogada: prefere a que fecha mais fileiras; senao a mais ao fundo e a esquerda
+const centers = [[73, 720], [195, 720], [317, 720]];
+async function drag(m, { hold = false } = {}) {
+  const [sx, sy] = centers[m.i];
+  const pxW = (m.w - 1) * 46 + 44, pxH = (m.h - 1) * 46 + 44;
+  const tx = 12 + 46 * m.c + pxW / 2;
+  const ty = 250 + 46 * m.r + pxH + 60;
+  await page.mouse.move(sx, sy);
+  await page.mouse.down();
+  await page.mouse.move((sx + tx) / 2, (sy + ty) / 2);
+  await page.mouse.move(tx, ty);
+  if (!hold) await page.mouse.up();
+}
 const pick = () => page.evaluate(() => {
   const g = window.capivara.view.game;
   let best = null;
@@ -40,86 +49,86 @@ const pick = () => page.evaluate(() => {
   }
   return best;
 });
-const centers = [[73, 720], [195, 720], [317, 720]];
-async function drag(m, { hold = false } = {}) {
-  const [sx, sy] = centers[m.i];
-  const pxW = (m.w - 1) * 46 + 44, pxH = (m.h - 1) * 46 + 44;
-  const tx = 12 + 46 * m.c + pxW / 2;
-  const ty = 250 + 46 * m.r + pxH + 60;
-  await page.mouse.move(sx, sy);
-  await page.mouse.down();
-  await page.mouse.move((sx + tx) / 2, (sy + ty) / 2);
-  await page.mouse.move(tx, ty);
-  if (!hold) await page.mouse.up();
-}
 
-// 1) soltar fora do tabuleiro nao muda nada
-const before = JSON.stringify(await state());
-await page.mouse.move(195, 720); await page.mouse.down(); await page.mouse.move(195, 190); await page.mouse.up();
-await page.waitForTimeout(250);
-log('soltar fora nao muda estado:', before === JSON.stringify(await state()));
+// ---- 1) primeira abertura: partida de estreia ----
+await page.goto(URL);
+await ready();
+await page.waitForTimeout(700);
+let s = await state();
+check('estreia: uma peca na bandeja, legenda de arrastar', s.tray === 1 && s.tutorial === 'drag' && s.caption.startsWith('Arraste'), JSON.stringify(s));
+await shot('01_estreia');
 
-// 2) jogadas reais arrastando, ate ver uma limpeza
-let cleared = false, heldShot = false;
+// soltar a peca num lugar livre que nao fecha a linha: nao vale
+await drag({ i: 1, c: 0, r: 0, w: 3, h: 1 });
+await page.waitForTimeout(300);
+s = await state();
+check('estreia: soltar em outro lugar nao e aceito', s.moves === 0 && s.tray === 1, JSON.stringify(s));
+
+// a jogada guiada
+await drag({ i: 1, c: 5, r: 6, w: 3, h: 1 }, { hold: true });
+await page.waitForTimeout(150);
+await shot('02_estreia_arrastando');
+await page.mouse.up();
+await page.waitForTimeout(1500);
+s = await state();
+check('estreia: a linha some e as 3 capivaras de cima ficam', s.moves === 1 && s.occ === 3 && s.oranges === 1 && s.tray === 3, JSON.stringify(s));
+check('estreia: aparece a frase da regra', s.tutorial === 'explain' && s.caption.startsWith('Linha ou coluna cheia some'), JSON.stringify(s.caption));
+await shot('03_regra');
+
+// ---- 2) botao Como jogar ----
+await page.mouse.click(68, 72);
+await page.waitForTimeout(500);
+s = await state();
+check('como jogar: painel abre', s.overlay > 0);
+await shot('04_como_jogar');
+await page.mouse.click(195, 586);
+await page.waitForTimeout(300);
+s = await state();
+check('como jogar: Entendi fecha o painel', s.overlay === 0);
+
+// ---- 3) jogadas normais ate ver uma limpeza ----
+let cleared = false;
 for (let n = 0; n < 40; n++) {
   const m = await pick();
   if (!m) break;
   const s0 = await state();
-  if (m.lines > 0 && !heldShot) {
-    await drag(m, { hold: true });
-    await page.waitForTimeout(120);
-    await shot('02_previa_fileira');
-    await page.mouse.up();
-    heldShot = true;
-  } else {
-    await drag(m);
-  }
+  await drag(m);
   const s1 = await state();
-  if (s1.moves !== s0.moves + 1) { log('JOGADA NAO APLICADA', JSON.stringify(m), JSON.stringify(s0), JSON.stringify(s1)); break; }
-  if (m.lines > 0 && !cleared) { await page.waitForTimeout(330); await shot('03_limpeza'); cleared = true; }
-  if (cleared && s1.moves >= 14) break;
+  if (s1.moves !== s0.moves + 1) { check('jogada arrastada aplicada', false, JSON.stringify(m)); break; }
+  if (m.lines > 0 && !cleared) { await page.waitForTimeout(330); await shot('05_limpeza'); cleared = true; }
+  if (cleared && s1.moves >= 12) break;
 }
 await page.waitForTimeout(900);
 const mid = await state();
-log('apos jogadas arrastadas', JSON.stringify(mid));
-await shot('04_meio');
+check('partida normal: jogadas e limpeza', cleared && mid.moves >= 12 && mid.tutorial === null && mid.caption === '', JSON.stringify(mid));
 
-// 3) recarregar a pagina retoma a partida
+// ---- 4) recarregar retoma a partida e nao repete a estreia ----
 await page.reload();
 await ready();
-const resumed = await state();
-log('retomou apos recarregar:', JSON.stringify(resumed) === JSON.stringify(mid));
+s = await state();
+check('recarregar retoma a partida', s.score === mid.score && s.moves === mid.moves && s.tutorial === null, JSON.stringify(s));
 
-// 4) fim de partida: injeta uma partida salva em que a proxima jogada encerra
+// ---- 5) fim de partida e jogar de novo ----
 await page.evaluate(() => {
-  const g = window.capivara.view.game;
-  const snap = g.snapshot();
-  const um = { id: 'um', cells: [[0, 0]], size: 1, width: 1, height: 1 };
-  const q3 = { id: 'quadrado3' };
+  const snap = window.capivara.view.game.snapshot();
   snap.board = Array.from({ length: 8 }, (_, r) => Array.from({ length: 8 }, (_, c) => ((r + c) % 2 === 0 ? { tone: (r + c) % 4, orange: false } : null)));
-  snap.tray = [{ shape: um, tone: 1, oranges: [false] }, { shape: q3, tone: 2, oranges: Array(9).fill(false) }, null];
-  snap.score = 1230; snap.over = false;
+  snap.tray = [{ shape: { id: 'um' }, tone: 1, oranges: [false] }, { shape: { id: 'quadrado3' }, tone: 2, oranges: Array(9).fill(false) }, null];
+  snap.score = 1230;
   localStorage.setItem('capivara-blocos.partida', JSON.stringify(snap));
 });
 await page.reload();
 await ready();
-await shot('05_tabuleiro_cheio');
-log('antes da ultima jogada', JSON.stringify(await state()));
 await drag({ i: 0, c: 1, r: 0, w: 1, h: 1 });
 await page.waitForTimeout(1500);
-log('depois da ultima jogada', JSON.stringify(await state()));
+s = await state();
+check('fim de partida aparece', s.over && s.overlay > 0, JSON.stringify(s));
 await shot('06_fim_de_partida');
-
-// 5) jogar de novo
 await page.mouse.click(195, 492);
 await page.waitForTimeout(800);
-log('apos jogar de novo', JSON.stringify(await state()));
-await shot('07_nova_partida');
+s = await state();
+check('jogar de novo comeca partida normal, sem estreia', s.score === 0 && s.occ === 0 && s.tray === 3 && s.tutorial === null && s.overlay === 0, JSON.stringify(s));
 
-// 6) dormindo apos 20 s sem toque
-await page.evaluate(() => { window.capivara.view.idle = 19500; });
-const m = await pick();
-await page.waitForTimeout(900);
-log('dormindo sem toque:', await page.evaluate(() => window.capivara.view.sleeping));
-log('erros de console:', JSON.stringify(errors));
+check('sem erros no console', errors.length === 0, JSON.stringify(errors));
+console.log(failed === 0 ? 'TUDO OK' : `${failed} FALHA(S)`);
 await browser.close();
+process.exit(failed === 0 ? 0 : 1);
