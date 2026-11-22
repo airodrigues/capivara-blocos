@@ -1,0 +1,43 @@
+/** Posicoes da tela em pontos, na tela-base de 390x844 (ver anexo do plano). */
+export const W = 390;
+export const H = 844;
+export const CELL = 44;
+export const STEP = 46;
+export const GRID_X = 12;
+export const GRID_Y = 250;
+export const GRID_SIZE = 366;
+export const BOARD_FRAME = { x: 4, y: 242, w: 382, h: 382, r: 16 };
+export const TRAY = { x: 12, y: 650, w: 366, h: 140 };
+export const TRAY_CENTERS: [number, number][] = [
+  [73, 720],
+  [195, 720],
+  [317, 720],
+];
+export const TRAY_SCALE = 0.6;
+/** A peca arrastada fica esta distancia acima do dedo. */
+export const DRAG_LIFT = 60;
+export const SCORE_POS = { x: 195, y: 110 };
+export const RECORD_POS = { x: 195, y: 146 };
+export const ORANGE_COUNTER = { x: 302, y: 56, w: 76, h: 32 };
+export const RESTART_BUTTON = { x: 12, y: 56, w: 32, h: 32 };
+
+export const TONE_NAMES = ['areia', 'caramelo', 'canela', 'castanho'] as const;
+export type Pose = 'parada' | 'relax' | 'susto' | 'dormindo';
+
+export const COLORS = {
+  page: 0x2b3a42,
+  background: 0xf4e7d3,
+  stone: 0x8a8f98,
+  tray: 0xe6d5b8,
+  ink: 0x4a2f1b,
+  inkSoft: 0x8c6a4c,
+  white: 0xffffff,
+  orange: 0xf2a03d,
+};
+
+export function cellX(col: number): number {
+  return GRID_X + STEP * col;
+}
+export function cellY(row: number): number {
+  return GRID_Y + STEP * row;
+}
