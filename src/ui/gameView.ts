@@ -525,7 +525,7 @@ export class GameView {
     dim.rect(0, 0, W, H).fill({ color: 0x1d2a30, alpha: 0.6 });
     dim.eventMode = 'static';
     const panel = new Graphics();
-    panel.roundRect(30, 214, 330, 416, 24).fill(COLORS.white);
+    panel.roundRect(30, 214, 330, 452, 24).fill(COLORS.white);
     panel.eventMode = 'none';
     const title = label('Como jogar', 24, COLORS.ink, '700');
     title.position.set(195, 252);
@@ -567,7 +567,16 @@ export class GameView {
     const buttonText = label('Entendi', 18, COLORS.white, '700');
     buttonText.position.set(195, 586);
 
-    this.overlay.addChild(dim, panel, title, art, arrow, ...lines, button, buttonText);
+    // recomeca com a partida de estreia, para rever a jogada guiada
+    const replayZone = new Graphics();
+    replayZone.roundRect(75, 620, 240, 36, 18).fill({ color: COLORS.white, alpha: 0.001 });
+    replayZone.eventMode = 'static';
+    replayZone.cursor = 'pointer';
+    replayZone.on('pointertap', () => this.newGame(true));
+    const replayText = label('Ver a jogada guiada', 15, COLORS.inkSoft, '700');
+    replayText.position.set(195, 638);
+
+    this.overlay.addChild(dim, panel, title, art, arrow, ...lines, button, buttonText, replayZone, replayText);
     this.overlay.alpha = 0;
     this.tweens.add(200, (p) => (this.overlay.alpha = p));
   }
@@ -576,13 +585,15 @@ export class GameView {
     this.overlay.removeChildren().forEach((c) => c.destroy({ children: true }));
   }
 
-  newGame(): void {
+  /** Comeca outra partida. Com `guided`, comeca pela partida de estreia com a jogada guiada. */
+  newGame(guided = false): void {
     this.closeOverlay();
-    this.tutorial = null;
+    this.tutorial = guided ? 'drag' : null;
+    this.handClock = 0;
     this.targetHint.clear();
     this.hand.visible = false;
-    this.setCaption('');
-    this.game = new Game(newSeed());
+    this.setCaption(guided ? CAPTION_DRAG : '');
+    this.game = guided ? Game.restore(tutorialSnapshot(newSeed())) : new Game(newSeed());
     this.shownScore = 0;
     this.drag = null;
     this.ghost.clear();

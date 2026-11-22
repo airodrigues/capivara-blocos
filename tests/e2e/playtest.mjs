@@ -128,6 +128,18 @@ await page.waitForTimeout(800);
 s = await state();
 check('jogar de novo comeca partida normal, sem estreia', s.score === 0 && s.occ === 0 && s.tray === 3 && s.tutorial === null && s.overlay === 0, JSON.stringify(s));
 
+// ---- 6) rever a jogada guiada pelo painel Como jogar ----
+await page.mouse.click(68, 72);
+await page.waitForTimeout(500);
+await page.mouse.click(195, 638);
+await page.waitForTimeout(700);
+s = await state();
+check('ver a jogada guiada recomeca na estreia', s.tutorial === 'drag' && s.tray === 1 && s.occ === 8 && s.overlay === 0 && s.caption.startsWith('Arraste'), JSON.stringify(s));
+await drag({ i: 1, c: 5, r: 6, w: 3, h: 1 });
+await page.waitForTimeout(1200);
+s = await state();
+check('jogada guiada revista limpa a linha', s.moves === 1 && s.occ === 3 && s.tutorial === 'explain', JSON.stringify(s));
+
 check('sem erros no console', errors.length === 0, JSON.stringify(errors));
 console.log(failed === 0 ? 'TUDO OK' : `${failed} FALHA(S)`);
 await browser.close();
