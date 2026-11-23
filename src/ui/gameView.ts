@@ -4,12 +4,13 @@ import type { Music } from '../audio/music';
 import type { Sfx } from '../audio/sfx';
 import { FRIEND_CENTERS, FRIEND_TITLES, REPEAT_ORANGES, collectFriend, friendByNumber, parseAlbum, type Friend } from './album';
 import type { Textures } from './assets';
-import { ACCESSORIES, BANDO_MAX, accessoryFor, parseBando, toggleBando, type Accessory } from './bando';
+import { accessoryFor, parseBando, type Accessory } from './bando';
 import { CapyTile } from './capyTile';
 import { burstPlan, cascadeDelay, clamp, lineWord, shakeAmp, shakeOffset, squashSpring, wobble } from './fxMath';
 import { HAPTIC, buzz } from './haptics';
+import { buyAccessory, earnOranges, ownedBando, parseOwned, parseWallet, toggleOwned, type ShopActions, type ShopState } from './loja';
 import {
-  ALBUM_BUTTON, BOARD_FRAME, CAPTION_POS, CELL, COLORS, DRAG_LIFT, GRID_X, GRID_Y, H, HELP_BUTTON, ORANGE_CENTER, ORANGE_COUNTER, RECORD_POS, SCORE_POS, SETTINGS_BUTTON, STEP,
+  ALBUM_BUTTON, BOARD_FRAME, CAPTION_POS, CELL, COLORS, DRAG_LIFT, GRID_X, GRID_Y, H, HELP_BUTTON, ORANGE_CENTER, ORANGE_COUNTER, RECORD_POS, SCORE_POS, SETTINGS_BUTTON, SHOP_BUTTON, STEP,
   TRAY, TRAY_CENTERS, TRAY_SCALE, W, cellX, cellY, type Pose,
 } from './layout';
 import { Particles } from './particles';
@@ -24,8 +25,12 @@ const BANDO_KEY = 'capivara-blocos.bando';
 const ALBUM_KEY = 'capivara-blocos.album';
 /** Marca que o botao do album ja apareceu neste aparelho (a primeira partida acabou ou o primeiro amigo chegou). */
 const ALBUM_OPEN_KEY = 'capivara-blocos.album-liberado';
-/** No painel de configuracoes, distancia entre uma opcao de acessorio e a seguinte, em pontos. */
-const BANDO_STEP = 56;
+/** A carteira: as laranjinhas do jogador, que ficam guardadas de uma partida para a outra. */
+const WALLET_KEY = 'capivara-blocos.laranjinhas';
+/** Os acessorios que o jogador tem (os de graca e os comprados). */
+const OWNED_KEY = 'capivara-blocos.acessorios';
+/** Marca que o botao da loja ja apareceu neste aparelho (a primeira partida acabou). */
+const SHOP_OPEN_KEY = 'capivara-blocos.loja-liberada';
 const CAPTION_DRAG = 'Arraste a peça até completar a linha';
 const CAPTION_RULE = 'Linha ou coluna cheia some.\nO resto fica onde está.';
 const SLEEP_AFTER_MS = 20000;
@@ -170,6 +175,11 @@ export interface AlbumOpener {
   open(collected: readonly Friend[]): void;
 }
 
+/** A tela "Meu bando" (loja e escolha do bando), tambem HTML e CSS por cima do jogo (ver lojaScreen.ts). */
+export interface ShopOpener {
+  open(state: ShopState, actions: ShopActions): void;
+}
+
 interface Drag {
   index: number;
   view: PieceView;
@@ -236,6 +246,11 @@ export class GameView {
   private drag: Drag | null = null;
   /** Os acessorios que o jogador escolheu (ate 3); a vaga de cada capivara vem do nucleo. Fica guardado no aparelho. */
   private bando: Accessory[] = parseBando(storageGet(BANDO_KEY));
+  /** Os acessorios que o jogador tem: os de graca e os comprados na loja. Fica guardado no aparelho. */
+  private owned: Accessory[] = parseOwned(storageGet(OWNED_KEY), this.bando);
+  /** A carteira de laranjinhas, que passa de uma partida para a outra. Fica guardada no aparelho. */
+  private wallet = parseWallet(storageGet(WALLET_KEY));
+  private shopButton = new Container();
   /** Os amigos que o jogador ja coletou, na ordem da coleta. Fica guardado no aparelho. */
   private album: Friend[] = parseAlbum(storageGet(ALBUM_KEY));
   private albumButton = new Container();
@@ -253,9 +268,25 @@ export class GameView {
   private caption = paragraph('', 17, COLORS.ink, 330, '700');
   private handClock = 0;
 
-  constructor(private tex: Textures, stage: Container, private audio: GameAudio | null = null, private albumScreen: AlbumOpener | null = null) {
+  constructor(
+    private tex: Textures,
+    stage: Container,
+    private audio: GameAudio | null = null,
+    private albumScreen: AlbumOpener | null = null,
+    private shopScreen: ShopOpener | null = null,
+  ) {
     this.record = Number(storageGet(RECORD_KEY) ?? 0) || 0;
     this.game = this.loadOrNew();
+    if (storageGet(WALLET_KEY) === null) {
+      // o jogo ainda nao tinha carteira neste aparelho: as laranjinhas da partida em andamento entram nela, e quem
+      // ja via o album (ja terminou uma partida ou ja coletou um amigo) ja ve a loja
+      this.wallet = this.game.oranges;
+      storageSet(WALLET_KEY, String(this.wallet));
+      if (storageGet(ALBUM_OPEN_KEY) === '1') storageSet(SHOP_OPEN_KEY, '1');
+    }
+    // o que o jogador tem fica escrito: dai em diante o bando ja nao da acessorio a ninguem (ver `parseOwned`)
+    storageSet(OWNED_KEY, JSON.stringify(this.owned));
+    this.bando = ownedBando(this.bando, this.owned);
     this.shownScore = this.game.score;
     this.scared = occupancy(this.game.board) > SCARED_OCCUPANCY;
 
@@ -391,7 +422,23 @@ export class GameView {
     // o plano pede que o album so apareca depois da primeira partida; o primeiro amigo coletado tambem o traz
     album.visible = this.album.length > 0 || storageGet(ALBUM_OPEN_KEY) === '1';
 
-    this.root.addChild(this.scoreText, this.recordText, this.comboText, pill, this.orangeText, settings, settingsIcon, help, helpIcon, album);
+    // loja ("Meu bando"): um chapeu desenhado, com a fita laranja (uma sacola deste tamanho parecia um cadeado).
+    // So aparece depois da primeira partida
+    const shop = this.shopButton;
+    shop.position.set(SHOP_BUTTON.x + SHOP_BUTTON.w / 2, SHOP_BUTTON.y + SHOP_BUTTON.h / 2);
+    const hat = new Graphics();
+    hat.roundRect(-SHOP_BUTTON.w / 2, -SHOP_BUTTON.h / 2, SHOP_BUTTON.w, SHOP_BUTTON.h, 10).fill(COLORS.white);
+    hat.ellipse(0, 5, 10.5, 3.4).fill(COLORS.ink);
+    hat.roundRect(-6, -7.5, 12, 12, 5).fill(COLORS.ink);
+    hat.rect(-6, 0.2, 12, 2.6).fill(COLORS.orange);
+    shop.addChild(hat);
+    shop.eventMode = 'static';
+    shop.cursor = 'pointer';
+    shop.hitArea = new Rectangle(-SHOP_BUTTON.w / 2 - 2, -SHOP_BUTTON.h / 2 - 6, SHOP_BUTTON.w + 8, SHOP_BUTTON.h + 12);
+    shop.on('pointertap', () => this.showShop());
+    shop.visible = storageGet(SHOP_OPEN_KEY) === '1';
+
+    this.root.addChild(this.scoreText, this.recordText, this.comboText, pill, this.orangeText, settings, settingsIcon, help, helpIcon, album, shop);
   }
 
   private buildHints(): void {
@@ -464,9 +511,22 @@ export class GameView {
     return this.album;
   }
 
-  /** Troca o bando: as capivaras do tabuleiro, da bandeja e da peca carregada mudam de acessorio na hora. */
+  /** As laranjinhas na carteira do jogador (as desta partida e as de antes, menos o que ele gastou na loja). */
+  get walletOranges(): number {
+    return this.wallet;
+  }
+
+  /** Os acessorios que o jogador tem. */
+  get ownedAccessories(): readonly Accessory[] {
+    return this.owned;
+  }
+
+  /**
+   * Troca o bando: as capivaras do tabuleiro, da bandeja e da peca carregada mudam de acessorio na hora.
+   * So entra no bando o que o jogador tem.
+   */
   setBando(bando: readonly Accessory[]): void {
-    this.bando = parseBando(JSON.stringify(bando));
+    this.bando = ownedBando(parseBando(JSON.stringify(bando)), this.owned);
     storageSet(BANDO_KEY, JSON.stringify(this.bando));
     for (let r = 0; r < SIZE; r++) {
       for (let c = 0; c < SIZE; c++) {
@@ -493,7 +553,11 @@ export class GameView {
   }
 
   private refreshHud(): void {
-    this.orangeText.text = fmt(this.game.oranges - this.orangesFlying);
+    // o contador mostra a carteira; a laranjinha que ainda esta voando so entra na conta quando chega
+    const oranges = fmt(Math.max(0, this.wallet - this.orangesFlying));
+    this.orangeText.text = oranges;
+    // a carteira passa de mil: a letra diminui para o numero nao encostar na laranja do contador
+    this.orangeText.style.fontSize = oranges.length <= 4 ? 16 : oranges.length === 5 ? 14 : 12;
     this.recordText.text = `Recorde ${fmt(Math.max(this.record, this.game.score))}`;
   }
 
@@ -756,6 +820,8 @@ export class GameView {
     if (lineCount > 0) {
       const plan = burstPlan(result.cleared.length, lineCount);
       this.scoreHoldUntil = this.time + CLEAR_DELAY_MS;
+      // as laranjinhas ja valem aqui, na hora da jogada: a animacao so mostra
+      this.earn(result.orangesGained);
       this.orangesFlying += result.orangesGained;
       this.lightBands(result.lines, lineCount);
       let flying = 0;
@@ -980,8 +1046,8 @@ export class GameView {
   }
 
   /**
-   * A capivara limpa levava um amigo. O novo entra no album e voa ate o botao dele; o repetido vira laranjinhas no
-   * contador da partida. O album e as laranjinhas ja valem aqui, na hora da jogada: a animacao so mostra.
+   * A capivara limpa levava um amigo. O novo entra no album e voa ate o botao dele; o repetido vira laranjinhas na
+   * carteira. O album e as laranjinhas ja valem aqui, na hora da jogada: a animacao so mostra.
    * `nth` conta os amigos que sairam na mesma jogada, para o aviso de um nao cair em cima do aviso do outro.
    * Devolve verdadeiro quando a coleta soltou uma laranja (o repetido), para a fila das laranjas andar.
    */
@@ -995,6 +1061,7 @@ export class GameView {
     const noteY = y - 42 - 26 * nth;
     if (!isNew) {
       this.game.grantOranges(REPEAT_ORANGES);
+      this.earn(REPEAT_ORANGES);
       this.orangesFlying += REPEAT_ORANGES;
       this.flyOrange(x, y, orangeDelay, REPEAT_ORANGES);
       this.later(delay + 160, () => this.popup(`${title} repetido: +${REPEAT_ORANGES}`, x, noteY, 17, GOLD, 1500));
@@ -1058,6 +1125,59 @@ export class GameView {
     this.tweens.add(320, (p) => this.albumButton.scale.set(ease.backOut(p)));
   }
 
+  /** Poe laranjinhas ganhas na carteira, que fica guardada no aparelho. */
+  private earn(amount: number): void {
+    const wallet = earnOranges(this.wallet, amount);
+    if (wallet === this.wallet) return;
+    this.wallet = wallet;
+    storageSet(WALLET_KEY, String(wallet));
+  }
+
+  /** O que a tela da loja mostra agora. */
+  private get shopState(): ShopState {
+    return { wallet: this.wallet, owned: this.owned.slice(), bando: this.bando.slice() };
+  }
+
+  /** Abre a tela "Meu bando", que e HTML por cima do jogo. */
+  private showShop(): void {
+    if (this.overlay.children.length > 0 || this.drag) return;
+    this.sound('botao');
+    this.shopScreen?.open(this.shopState, { buy: (item) => this.purchase(item), toggle: (item) => this.wear(item) });
+  }
+
+  /** Compra um acessorio com as laranjinhas da carteira; com vaga no bando ele ja entra. Sem saldo nada muda. */
+  purchase(item: Accessory): ShopState {
+    const result = buyAccessory(this.wallet, this.owned, item);
+    if (result.bought) {
+      this.wallet = result.wallet;
+      this.owned = result.owned;
+      storageSet(WALLET_KEY, String(this.wallet));
+      storageSet(OWNED_KEY, JSON.stringify(this.owned));
+      this.setBando(toggleOwned(this.bando, this.owned, item));
+      this.refreshHud();
+      this.sound('amigo_novo');
+    }
+    return this.shopState;
+  }
+
+  /** Poe no bando, ou tira dele, um acessorio que o jogador tem. Com o bando cheio, mais um nao entra. */
+  wear(item: Accessory): ShopState {
+    const next = toggleOwned(this.bando, this.owned, item);
+    if (next.length !== this.bando.length) {
+      this.setBando(next);
+      this.sound('botao');
+    }
+    return this.shopState;
+  }
+
+  /** Mostra o botao da loja, se ainda nao estava na tela, e lembra disso no aparelho. */
+  private unlockShop(): void {
+    storageSet(SHOP_OPEN_KEY, '1');
+    if (this.shopButton.visible) return;
+    this.shopButton.visible = true;
+    this.tweens.add(320, (p) => this.shopButton.scale.set(ease.backOut(p)), { delay: 120 });
+  }
+
   /** Uma laranja voa ate o contador; `amount` e quantas laranjinhas ela vale (o amigo repetido vale varias de uma vez). */
   private flyOrange(x: number, y: number, delay: number, amount = 1): void {
     const o = new Graphics();
@@ -1111,20 +1231,29 @@ export class GameView {
 
   private showGameOver(): void {
     this.closeOverlay();
-    // a primeira partida acabou: o album passa a aparecer
+    // a primeira partida acabou: o album e a loja passam a aparecer
     this.unlockAlbum();
+    this.unlockShop();
     const dim = new Graphics();
     dim.rect(0, 0, W, H).fill({ color: 0x1d2a30, alpha: 0.6 });
     dim.eventMode = 'static';
     const panel = new Graphics();
-    panel.roundRect(45, 300, 300, 240, 24).fill(COLORS.white);
+    panel.roundRect(45, 278, 300, 262, 24).fill(COLORS.white);
     panel.eventMode = 'none';
     const title = label('Fim do banho', 24, COLORS.ink, '700');
-    title.position.set(195, 345);
+    title.position.set(195, 320);
     const score = label(fmt(this.game.score), 44, COLORS.ink, '700');
-    score.position.set(195, 400);
+    score.position.set(195, 373);
     const best = label(this.isRecord() ? 'Novo recorde!' : `Recorde ${fmt(this.record)}`, 15, COLORS.inkSoft);
-    best.position.set(195, 440);
+    best.position.set(195, 411);
+    // as laranjinhas desta partida, que ja estao na carteira
+    const earned = label(`+${fmt(this.game.oranges)} nesta partida`, 15, COLORS.ink, '700');
+    earned.position.set(195 + 11, 439);
+    const earnedIcon = new Graphics();
+    const ix = earned.x - earned.width / 2 - 13;
+    earnedIcon.circle(ix, 439, 7).fill(COLORS.orange);
+    earnedIcon.ellipse(ix + 4, 433, 3.2, 1.6).fill(0x5e9e3a);
+    earnedIcon.eventMode = 'none';
     const button = new Graphics();
     button.roundRect(95, 468, 200, 48, 24).fill(COLORS.orange);
     button.eventMode = 'static';
@@ -1135,7 +1264,7 @@ export class GameView {
     });
     const buttonText = label('Jogar de novo', 18, COLORS.white, '700');
     buttonText.position.set(195, 492);
-    this.overlay.addChild(dim, panel, title, score, best, button, buttonText);
+    this.overlay.addChild(dim, panel, title, score, best, earned, earnedIcon, button, buttonText);
     this.overlay.alpha = 0;
     this.tweens.add(220, (p) => (this.overlay.alpha = p));
   }
@@ -1145,7 +1274,7 @@ export class GameView {
     return this.game.score >= this.record && this.game.score > 0;
   }
 
-  /** Painel de configuracoes: as chaves Musica e Efeitos, independentes, a escolha do bando e o recomecar partida. */
+  /** Painel de configuracoes: as chaves Musica e Efeitos, independentes, e o recomecar partida. (O bando e escolhido na loja.) */
   private showSettings(): void {
     if (this.overlay.children.length > 0) return;
     this.sound('botao');
@@ -1153,10 +1282,10 @@ export class GameView {
     dim.rect(0, 0, W, H).fill({ color: 0x1d2a30, alpha: 0.6 });
     dim.eventMode = 'static';
     const panel = new Graphics();
-    panel.roundRect(45, 191, 300, 462, 24).fill(COLORS.white);
+    panel.roundRect(45, 262, 300, 320, 24).fill(COLORS.white);
     panel.eventMode = 'none';
     const title = label('Configurações', 24, COLORS.ink, '700');
-    title.position.set(195, 233);
+    title.position.set(195, 304);
     this.overlay.addChild(dim, panel, title);
 
     const audio = this.audio;
@@ -1167,7 +1296,7 @@ export class GameView {
         ]
       : [];
     switches.forEach(([name, isOn, set], i) => {
-      const y = 289 + i * 56;
+      const y = 360 + i * 56;
       const text = label(name, 18, COLORS.ink, '700');
       text.anchor.set(0, 0.5);
       text.position.set(75, y);
@@ -1192,56 +1321,8 @@ export class GameView {
       this.overlay.addChild(text, toggle);
     });
 
-    // o bando, enquanto a tela "Meu bando" nao existe: os 7 acessorios, cada um sobre uma capivara (a figura solta
-    // nao serve de icone: traz a sombra de contato e o recorte da orelha). Tocar liga ou desliga, ate 3.
-    const bandoTitle = label('Bando', 18, COLORS.ink, '700');
-    bandoTitle.anchor.set(0, 0.5);
-    bandoTitle.position.set(75, 397);
-    const bandoCount = label('', 14, COLORS.inkSoft);
-    bandoCount.anchor.set(1, 0.5);
-    bandoCount.position.set(315, 397);
-    this.overlay.addChild(bandoTitle, bandoCount);
-    const options: { item: Accessory; tile: CapyTile; mark: Graphics }[] = [];
-    const drawBando = () => {
-      bandoCount.text = `${this.bando.length} de ${BANDO_MAX}`;
-      for (const { item, tile, mark } of options) {
-        const on = this.bando.includes(item);
-        mark.visible = on;
-        tile.alpha = on ? 1 : 0.5;
-      }
-    };
-    ACCESSORIES.forEach((item, i) => {
-      // duas fileiras, 4 em cima e 3 embaixo, com a capivara no tamanho em que aparece no tabuleiro
-      const inRow = i < 4 ? 4 : 3;
-      const x = W / 2 - ((inRow - 1) * BANDO_STEP + CELL) / 2 + (i < 4 ? i : i - 4) * BANDO_STEP;
-      const y = i < 4 ? 418 : 474;
-      const tile = new CapyTile(this.tex, true);
-      tile.setLook(1, false, item);
-      tile.position.set(x, y);
-      const mark = new Graphics();
-      mark.roundRect(x - 3, y - 3, CELL + 6, CELL + 6, 9).stroke({ width: 3, color: COLORS.orange });
-      const zone = new Graphics();
-      zone.rect(x - 6, y - 6, CELL + 12, CELL + 12).fill({ color: COLORS.white, alpha: 0.001 });
-      zone.eventMode = 'static';
-      zone.cursor = 'pointer';
-      zone.on('pointertap', () => {
-        const next = toggleBando(this.bando, item);
-        if (next.length === this.bando.length) {
-          // bando cheio: o contador pulsa para dizer que e preciso tirar um antes
-          this.tweens.add(260, (p) => bandoCount.scale.set(1 + 0.3 * Math.sin(Math.PI * p)), { alive: () => !bandoCount.destroyed });
-          return;
-        }
-        this.setBando(next);
-        drawBando();
-        this.sound('botao');
-      });
-      options.push({ item, tile, mark });
-      this.overlay.addChild(tile, mark, zone);
-    });
-    drawBando();
-
     const restart = new Graphics();
-    restart.roundRect(95, 534, 200, 44, 22).fill(COLORS.white).stroke({ width: 2, color: COLORS.inkSoft });
+    restart.roundRect(95, 456, 200, 44, 22).fill(COLORS.white).stroke({ width: 2, color: COLORS.inkSoft });
     restart.eventMode = 'static';
     restart.cursor = 'pointer';
     restart.on('pointertap', () => {
@@ -1249,10 +1330,10 @@ export class GameView {
       this.newGame();
     });
     const restartText = label('Recomeçar partida', 16, COLORS.ink, '700');
-    restartText.position.set(195, 556);
+    restartText.position.set(195, 478);
 
     const close = new Graphics();
-    close.roundRect(95, 592, 200, 48, 24).fill(COLORS.orange);
+    close.roundRect(95, 514, 200, 48, 24).fill(COLORS.orange);
     close.eventMode = 'static';
     close.cursor = 'pointer';
     close.on('pointertap', () => {
@@ -1260,7 +1341,7 @@ export class GameView {
       this.closeOverlay();
     });
     const closeText = label('Fechar', 18, COLORS.white, '700');
-    closeText.position.set(195, 616);
+    closeText.position.set(195, 538);
 
     this.overlay.addChild(restart, restartText, close, closeText);
     this.overlay.alpha = 0;
@@ -1349,7 +1430,8 @@ export class GameView {
     this.targetHint.clear();
     this.hand.visible = false;
     this.setCaption(guided ? CAPTION_DRAG : '');
-    this.game = guided ? Game.restore(tutorialSnapshot(newSeed())) : new Game(newSeed());
+    // a estreia revista vem sem a laranjinha da linha: senao cada revisao renderia uma para a carteira
+    this.game = guided ? Game.restore(tutorialSnapshot(newSeed(), false)) : new Game(newSeed());
     this.shownScore = 0;
     this.scared = false;
     this.drag = null;

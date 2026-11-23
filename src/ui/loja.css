@@ -1,0 +1,241 @@
+/* Tela "Meu bando" (loja de acessorios e escolha do bando): HTML e CSS por cima do jogo, no molde de album.css.
+   As medidas sao em pontos da tela-base de 390x844; a escala da janela entra por `transform` em .loja-tela
+   (ver lojaScreen.ts). As cores sao as de layout.ts. */
+.loja {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  overflow: hidden;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: #4a2f1b;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: none;
+}
+.loja[hidden] { display: none; }
+
+.loja-tela {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 390px;
+  height: 844px;
+  transform: translate(-50%, -50%);
+  transform-origin: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(29, 42, 48, 0.6);
+}
+
+.loja-painel {
+  box-sizing: border-box;
+  width: 342px;
+  padding: 22px 21px 20px;
+  border-radius: 24px;
+  background: #fff;
+  text-align: center;
+}
+
+.loja-titulo {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 30px;
+}
+
+/* a conta do bando a esquerda e a carteira a direita */
+.loja-barra {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 10px 0 14px;
+}
+
+.loja-conta {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+  color: #8c6a4c;
+}
+
+.loja-carteira {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  box-sizing: border-box;
+  height: 32px;
+  margin: 0;
+  padding: 0 14px 0 10px;
+  border-radius: 16px;
+  background: #f4e7d3;
+  font-size: 16px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* a laranjinha, desenhada como a do contador do jogo: uma bola laranja com uma folha */
+.loja-laranja {
+  position: relative;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #f2a03d;
+}
+.loja-laranja::after {
+  content: "";
+  position: absolute;
+  left: 9px;
+  top: -2px;
+  width: 8px;
+  height: 4px;
+  border-radius: 50%;
+  background: #5e9e3a;
+}
+
+.loja-grade {
+  display: grid;
+  grid-template-columns: repeat(3, 96px);
+  justify-content: space-between;
+  row-gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* sao 7: o ultimo fica sozinho, no meio da terceira fileira */
+.loja-vaga:last-child { grid-column: 2; }
+
+.loja-cartao {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 96px;
+  margin: 0;
+  padding: 4px 0 0;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.loja-cartao:focus-visible { outline: 3px solid #4a2f1b; outline-offset: 1px; }
+
+.loja-celula {
+  position: relative;
+  width: 88px;
+  height: 88px;
+  border-radius: 10px;
+}
+
+.loja-figura {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.loja-nome {
+  display: block;
+  margin-top: 4px;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 18px;
+}
+
+.loja-ficha {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  box-sizing: border-box;
+  min-width: 76px;
+  height: 26px;
+  margin-top: 3px;
+  padding: 0 10px;
+  border: 2px solid transparent;
+  border-radius: 13px;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+/* quanto falta: so o cartao sem laranjinhas suficientes escreve aqui, mas todos guardam a altura da linha */
+.loja-falta {
+  display: block;
+  height: 16px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  color: #8c6a4c;
+}
+
+/* no bando: a celula ganha o contorno laranja, como a marca da fileira antiga do painel */
+.loja-no-bando .loja-celula { box-shadow: 0 0 0 3px #f2a03d; }
+.loja-no-bando .loja-ficha { background: #fde6c4; }
+
+/* do jogador, fora do bando */
+.loja-guardado .loja-ficha { border-color: #cfc4b4; }
+
+/* a venda e com saldo: o preco e o botao */
+.loja-a-venda .loja-ficha,
+.loja-confirma .loja-ficha { background: #3f7d2a; color: #fff; }
+.loja-confirma .loja-celula { box-shadow: 0 0 0 3px #3f7d2a; }
+.loja-confirma .loja-ficha { animation: loja-pulsa 0.9s ease-in-out infinite; }
+
+/* sem laranjinhas suficientes: tudo apagado, e a linha de baixo diz quanto falta */
+.loja-caro .loja-celula,
+.loja-caro .loja-nome { opacity: 0.5; }
+.loja-caro .loja-ficha { background: #ebe4d9; color: #8c6a4c; }
+.loja-caro .loja-laranja { opacity: 0.6; }
+
+/* acabou de ser comprado: o cartao da um pulinho */
+.loja-novo { animation: loja-pulo 0.5s cubic-bezier(0.3, 1.5, 0.5, 1); }
+
+.loja-chama { animation: loja-cresce 0.3s ease-in-out; }
+.loja-nega { animation: loja-balanca 0.36s ease-in-out; }
+
+@keyframes loja-pulsa {
+  50% { transform: scale(1.08); }
+}
+@keyframes loja-pulo {
+  0% { transform: scale(0.8); }
+  100% { transform: scale(1); }
+}
+@keyframes loja-cresce {
+  50% { transform: scale(1.25); }
+}
+@keyframes loja-balanca {
+  20%, 60% { transform: translateX(-5px); }
+  40%, 80% { transform: translateX(5px); }
+}
+
+.loja-fechar {
+  display: block;
+  width: 200px;
+  height: 48px;
+  margin: 14px auto 0;
+  border: 0;
+  border-radius: 24px;
+  background: #f2a03d;
+  color: #fff;
+  font: inherit;
+  font-size: 18px;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.loja-fechar:focus-visible { outline: 3px solid #4a2f1b; outline-offset: 2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .loja-confirma .loja-ficha,
+  .loja-novo,
+  .loja-chama,
+  .loja-nega { animation: none; }
+}

@@ -22,6 +22,16 @@ describe('partida de estreia guiada', () => {
     expect(result!.cleared).toHaveLength(8);
   });
 
+  test('a jogada guiada rende a primeira laranjinha; revista pelo painel, nao rende mais', () => {
+    const first = start();
+    expect(first.play(TUTORIAL_MOVE.tray, TUTORIAL_MOVE.col, TUTORIAL_MOVE.row)!.orangesGained).toBe(1);
+    const again = Game.restore(tutorialSnapshot(123, false));
+    const result = again.play(TUTORIAL_MOVE.tray, TUTORIAL_MOVE.col, TUTORIAL_MOVE.row);
+    expect(result!.cleared).toHaveLength(8);
+    expect(result!.orangesGained).toBe(0);
+    expect(again.oranges).toBe(0);
+  });
+
   test('as capivaras de cima continuam no mesmo lugar depois da limpeza', () => {
     const g = start();
     const above: [number, number][] = [];

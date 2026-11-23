@@ -59,14 +59,15 @@ export function loadCapyTextures(size: number): Promise<Textures> {
 }
 
 /**
- * Enderecos das figuras para a tela do album, que e HTML e usa <img>: a celula de agua, a linha d'agua, a capivara
- * parada de um tom e a figura de um amigo, no lado pedido (um dos `CAPY_SIZES`).
+ * Enderecos das figuras para as telas do album e da loja, que sao HTML e usam <img>: a celula de agua, a linha
+ * d'agua, a capivara parada de um tom e a figura de um amigo ou de um acessorio, no lado pedido (um dos `CAPY_SIZES`).
  */
-export function albumFigureUrls(size: number, tone: string): { water: string; line: string; capy: string; friend: (name: string) => string } {
+export function albumFigureUrls(size: number, tone: string): { water: string; line: string; capy: string; friend: (name: string) => string; accessory: (name: string) => string } {
   return {
     water: urls['../assets/agua_celula.png'],
     line: urls['../assets/agua_linha.png'],
     capy: capyUrls[`../assets/capivara/${size}/capi_parada_${tone}.png`],
     friend: (name) => friendUrls[`../assets/amigos/${size}/amigo_${name}.png`],
+    accessory: (name) => accessoryUrls[`../assets/acessorios/${size}/acess_${name}.png`],
   };
 }

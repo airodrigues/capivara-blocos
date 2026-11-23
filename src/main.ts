@@ -6,6 +6,7 @@ import { AlbumScreen } from './ui/albumScreen';
 import { capySizeFor, loadCapyTextures, loadTextures } from './ui/assets';
 import { CapyTile } from './ui/capyTile';
 import { GameView } from './ui/gameView';
+import { ShopScreen } from './ui/lojaScreen';
 import { CELL, COLORS, H, W } from './ui/layout';
 
 async function start(): Promise<void> {
@@ -34,13 +35,16 @@ async function start(): Promise<void> {
   const sfx = new Sfx(music);
   // o album e HTML por cima do jogo; o som do botao Fechar sai pela mesma chave Efeitos do painel
   const album = new AlbumScreen(document.body, () => sfx.play('botao'));
-  const view = new GameView(textures, app.stage, { music, sfx }, album);
+  // a loja ("Meu bando") tambem e HTML por cima do jogo
+  const shop = new ShopScreen(document.body, () => sfx.play('botao'));
+  const view = new GameView(textures, app.stage, { music, sfx }, album, shop);
 
   const fit = () => {
     const scale = fitScale();
     app.renderer.resize(Math.floor(W * scale), Math.floor(H * scale));
     view.root.scale.set(scale);
     album.setScale(scale);
+    shop.setScale(scale);
     app.stage.hitArea = app.screen;
     CapyTile.pixelsPerPoint = scale * app.renderer.resolution;
 
@@ -65,7 +69,7 @@ async function start(): Promise<void> {
   sfx.arm();
 
   // acesso para testes automaticos e depuracao no console
-  (window as unknown as { capivara: unknown }).capivara = { view, app, capySize: () => capySize, music, sfx, album };
+  (window as unknown as { capivara: unknown }).capivara = { view, app, capySize: () => capySize, music, sfx, album, shop };
 }
 
 void start();
