@@ -1,13 +1,16 @@
 import { Container, Graphics, Rectangle, Sprite, Text, type FederatedPointerEvent } from 'pixi.js';
-import { Game, SIZE, TUTORIAL_MOVE, fullLines, occupancy, place, tutorialSnapshot, type GameSnapshot, type MoveResult, type Piece } from '../core';
+import { Game, SIZE, TUTORIAL_MOVE, fullLines, occupancy, place, tutorialSnapshot, type GameSnapshot, type Lines, type MoveResult, type Piece } from '../core';
 import type { Music } from '../audio/music';
 import type { Sfx } from '../audio/sfx';
 import type { Textures } from './assets';
 import { CapyTile } from './capyTile';
+import { burstPlan, cascadeDelay, clamp, lineWord, shakeAmp, shakeOffset, squashSpring, wobble } from './fxMath';
+import { HAPTIC, buzz } from './haptics';
 import {
   BOARD_FRAME, CAPTION_POS, CELL, COLORS, DRAG_LIFT, GRID_X, GRID_Y, H, HELP_BUTTON, ORANGE_CENTER, ORANGE_COUNTER, RECORD_POS, SCORE_POS, SETTINGS_BUTTON, STEP,
   TRAY, TRAY_CENTERS, TRAY_SCALE, W, cellX, cellY, type Pose,
 } from './layout';
+import { Particles } from './particles';
 import { Tweens, ease } from './tween';
 
 const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
@@ -18,8 +21,27 @@ const CAPTION_DRAG = 'Arraste a peça até completar a linha';
 const CAPTION_RULE = 'Linha ou coluna cheia some.\nO resto fica onde está.';
 const SLEEP_AFTER_MS = 20000;
 const SCARED_OCCUPANCY = 0.75;
-/** Tempo entre a peca encaixar e a fileira limpa comecar a sumir; o som de eliminar entra junto. */
-const CLEAR_DELAY_MS = 300;
+/** Tempo que a peca solta leva do dedo ate a agua; o som de encaixar e o respingo entram no fim dele. */
+const FALL_MS = 90;
+/** Quanto dura o amassar e quicar de quem caiu na agua. */
+const LAND_MS = 460;
+/** Tempo entre soltar a peca e a fileira limpa comecar a saltar; o som de eliminar entra junto. */
+const CLEAR_DELAY_MS = 380;
+/** Quanto dura o salto de cada capivara limpa. */
+const POP_MS = 430;
+/** Altura do salto da capivara limpa, em pontos. */
+const POP_JUMP = 36;
+/** A peca no ar fica um pouco maior e esta altura acima da sombra, em pontos. */
+const DRAG_SCALE = 1.06;
+const DRAG_HEIGHT = 9;
+/** Inclinacao maxima da peca carregada, em radianos. */
+const DRAG_TILT = 0.13;
+/** Maior passo do relogio de uma vez so, em milissegundos; um salto maior e dividido em passos deste tamanho. */
+const MAX_STEP_MS = 50;
+/** Meio do tabuleiro, de cima a baixo: onde sai a palavra grande. */
+const BOARD_MID_Y = GRID_Y + (STEP * (SIZE - 1) + CELL) / 2;
+const GLOW = 0xffd75e;
+const GOLD = 0xf2a03d;
 /** Intervalo entre a saida de uma laranjinha e a da seguinte, na mesma limpeza. */
 const ORANGE_STAGGER_MS = 90;
 /** Maior lado, em pontos, que uma peca pode ter na bandeja. */
@@ -69,21 +91,53 @@ class PieceView extends Container {
   readonly pxW: number;
   readonly pxH: number;
   readonly trayScale: number;
+  /** Sombra na agua, embaixo da peca carregada. */
+  private shadow = new Graphics();
+  /** As capivaras da peca: sobem e inclinam juntas quando a peca esta no ar. */
+  private body = new Container();
+  /** Quanto a peca esta no ar: 0 na bandeja, 1 carregada. */
+  lift = 0;
 
   constructor(readonly piece: Piece, tex: Textures) {
     super();
+    this.pxW = (piece.shape.width - 1) * STEP + CELL;
+    this.pxH = (piece.shape.height - 1) * STEP + CELL;
     piece.shape.cells.forEach(([dx, dy], i) => {
       const tile = new CapyTile(tex, true);
       tile.setLook(piece.tone, piece.oranges[i] === true);
       tile.position.set(dx * STEP, dy * STEP);
       this.tiles.push(tile);
-      this.addChild(tile);
+      this.body.addChild(tile);
+      this.shadow.ellipse(dx * STEP + CELL / 2 + 2, dy * STEP + CELL - 5, 16, 6.5).fill(COLORS.ink);
     });
-    this.pxW = (piece.shape.width - 1) * STEP + CELL;
-    this.pxH = (piece.shape.height - 1) * STEP + CELL;
+    this.shadow.alpha = 0;
+    this.body.pivot.set(this.pxW / 2, this.pxH / 2);
+    this.body.position.set(this.pxW / 2, this.pxH / 2);
+    this.addChild(this.shadow, this.body);
     this.pivot.set(this.pxW / 2, this.pxH / 2);
     // pecas de 4 e 5 de comprimento encolhem um pouco mais para caber no espaco da bandeja
     this.trayScale = Math.min(TRAY_SCALE, TRAY_SLOT / Math.max(this.pxW, this.pxH));
+  }
+
+  /** Levanta a peca da agua (k de 0 a 1): as capivaras sobem, a agua da bandeja some e a sombra aparece. */
+  setLift(k: number): void {
+    this.lift = k;
+    this.shadow.alpha = 0.24 * k;
+    this.body.y = this.pxH / 2 - DRAG_HEIGHT * k;
+    for (const tile of this.tiles) tile.setLift(k);
+  }
+
+  /** Inclina as capivaras para o lado do movimento; a sombra fica no chao. */
+  setTilt(rad: number): void {
+    this.body.rotation = rad;
+  }
+
+  get tilt(): number {
+    return this.body.rotation;
+  }
+
+  setPose(pose: Pose): void {
+    for (const tile of this.tiles) tile.setPose(pose);
   }
 }
 
@@ -101,6 +155,17 @@ interface Drag {
   valid: boolean;
   /** Altura do dedo na tela-base; a peca fica desenhada acima dele. */
   fingerY: number;
+  /** Fileiras que fecham se a peca for solta agora; vazio quando nenhuma. */
+  lines: Lines;
+  /** Quanto a peca andou para o lado desde o ultimo quadro, em pontos: da a inclinacao. */
+  movedX: number;
+  lastX: number | null;
+}
+
+/** Uma capivara limpa que ainda esta saltando; some quando o relogio passa de `end`. */
+interface Leaving {
+  tile: CapyTile;
+  end: number;
 }
 
 export class GameView {
@@ -114,13 +179,34 @@ export class GameView {
   private scared = false;
   private record = 0;
   private shownScore = 0;
+  /** O placar na tela fica parado ate este instante do relogio: os pontos da limpeza sobem quando a fileira salta. */
+  private scoreHoldUntil = 0;
+  /** Laranjinhas ja ganhas que ainda estao voando para o contador. */
+  private orangesFlying = 0;
 
-  private boardLayer = new Container();
+  /** Tudo o que treme junto numa limpeza grande: moldura, agua, marcas na agua e capivaras. */
+  private board = new Container();
+  private waterLayer = new Container();
+  /** Marcas na agua, embaixo das capivaras: destino da peca, fileira que vai fechar, faixas da limpeza e ondas. */
   private ghost = new Graphics();
+  private bands = new Container();
+  private ripples = new Particles(120);
+  private tileLayer = new Container();
+  private leavingLayer = new Container();
+  private flash = new Graphics();
   private trayLayer = new Container();
   private fxLayer = new Container();
+  /** Gotas, brilhos e vapor, na frente das capivaras. */
+  private sparks = new Particles(300);
   private dragLayer = new Container();
   private overlay = new Container();
+
+  private leaving: Leaving[] = [];
+  /** Capivaras do tabuleiro animadas porque a fileira delas vai fechar. */
+  private excited: CapyTile[] = [];
+  private shake = { start: 0, duration: 0, amp: 0 };
+  /** Muda a cada partida nova: efeito agendado na partida anterior nao dispara na seguinte. */
+  private generation = 0;
 
   private tiles: CapyTile[][] = [];
   private trayViews: (PieceView | null)[] = [null, null, null];
@@ -151,8 +237,9 @@ export class GameView {
     this.buildTrayZones();
     // camadas so de desenho nao participam do toque; sem isso uma capivara taparia a zona de arrastar atras dela
     this.buildHints();
-    for (const layer of [this.boardLayer, this.ghost, this.trayLayer, this.fxLayer, this.dragLayer, this.hintLayer]) layer.eventMode = 'none';
-    this.root.addChild(this.boardLayer, this.ghost, this.trayLayer, this.fxLayer, this.dragLayer, this.hintLayer, this.overlay);
+    this.fxLayer.addChild(this.sparks);
+    for (const layer of [this.board, this.trayLayer, this.fxLayer, this.dragLayer, this.hintLayer]) layer.eventMode = 'none';
+    this.root.addChild(this.board, this.trayLayer, this.fxLayer, this.dragLayer, this.hintLayer, this.overlay);
     stage.addChild(this.root);
 
     stage.eventMode = 'static';
@@ -191,9 +278,14 @@ export class GameView {
   private buildBackground(): void {
     const bg = new Graphics();
     bg.rect(0, 0, W, H).fill(COLORS.background);
-    bg.roundRect(BOARD_FRAME.x, BOARD_FRAME.y, BOARD_FRAME.w, BOARD_FRAME.h, BOARD_FRAME.r).fill(COLORS.stone);
     bg.roundRect(TRAY.x, TRAY.y, TRAY.w, TRAY.h, 16).fill(COLORS.tray);
     this.root.addChild(bg);
+    // a moldura de pedra fica com o tabuleiro, para tremer junto com ele
+    const frame = new Graphics();
+    frame.roundRect(BOARD_FRAME.x, BOARD_FRAME.y, BOARD_FRAME.w, BOARD_FRAME.h, BOARD_FRAME.r).fill(COLORS.stone);
+    this.flash.roundRect(BOARD_FRAME.x, BOARD_FRAME.y, BOARD_FRAME.w, BOARD_FRAME.h, BOARD_FRAME.r).fill(COLORS.white);
+    this.flash.alpha = 0;
+    this.board.addChild(frame, this.waterLayer, this.bands, this.ghost, this.ripples, this.tileLayer, this.leavingLayer, this.flash);
   }
 
   private buildBoard(): void {
@@ -203,7 +295,7 @@ export class GameView {
         const water = new Sprite(this.tex['agua_celula']);
         water.scale.set(CELL / 300);
         water.position.set(cellX(c), cellY(r));
-        this.boardLayer.addChild(water);
+        this.waterLayer.addChild(water);
         const tile = new CapyTile(this.tex, false);
         tile.position.set(cellX(c), cellY(r));
         tile.visible = false;
@@ -212,7 +304,7 @@ export class GameView {
       this.tiles.push(row);
     }
     // as capivaras entram depois de toda a agua, para nenhuma ficar atras da celula vizinha
-    for (const row of this.tiles) for (const tile of row) this.boardLayer.addChild(tile);
+    for (const row of this.tiles) for (const tile of row) this.tileLayer.addChild(tile);
   }
 
   private buildHud(): void {
@@ -307,6 +399,8 @@ export class GameView {
         if (cell) {
           tile.setLook(cell.tone, cell.orange);
           tile.setPose(pose);
+        } else {
+          tile.clearMotions();
         }
       }
     }
@@ -328,13 +422,13 @@ export class GameView {
       view.scale.set(animate ? 0 : view.trayScale);
       this.trayLayer.addChild(view);
       this.trayViews[i] = view;
-      // a peca pode ser encaixada ou trocada antes de a animacao acabar: ai a animacao para (ver `alive` em tween.ts)
-      if (animate) this.tweens.add(260, (p) => view.scale.set(view.trayScale * ease.backOut(p)), { delay: 120 + i * 70, alive: () => !view.destroyed });
+      // a peca pode ser pega, encaixada ou trocada antes de a animacao acabar: ai a animacao para (ver `alive` em tween.ts)
+      if (animate) this.tweens.add(260, (p) => view.scale.set(view.trayScale * ease.backOut(p)), { delay: 120 + i * 70, alive: () => !view.destroyed && this.drag?.view !== view });
     });
   }
 
   private refreshHud(): void {
-    this.orangeText.text = fmt(this.game.oranges);
+    this.orangeText.text = fmt(this.game.oranges - this.orangesFlying);
     this.recordText.text = `Recorde ${fmt(Math.max(this.record, this.game.score))}`;
   }
 
@@ -360,11 +454,20 @@ export class GameView {
     const view = this.trayViews[index];
     if (!view || this.drag || this.game.over) return;
     this.wake();
-    this.drag = { index, view, col: -1, row: -1, valid: false, fingerY: H };
+    this.drag = { index, view, col: -1, row: -1, valid: false, fingerY: H, lines: { rows: [], cols: [] }, movedX: 0, lastX: null };
     this.sound('pegar');
+    this.buzz(HAPTIC.pick);
     this.dragLayer.addChild(view);
-    // encaixada em menos de 90 ms, a peca e destruida com esta animacao ainda rodando
-    this.tweens.add(90, (p) => view.scale.set(view.trayScale + (1 - view.trayScale) * ease.out(p)), { alive: () => !view.destroyed });
+    // a peca sai da agua da bandeja com um pulinho: passa um pouco do tamanho e assenta
+    // (encaixada antes do fim, ela e destruida com esta animacao ainda rodando)
+    const s0 = Math.max(view.scale.x, view.trayScale * 0.5);
+    const lift0 = view.lift;
+    this.tweens.add(190, (p) => {
+      view.scale.set(s0 + (DRAG_SCALE - s0) * ease.backOut(p));
+      view.setLift(lift0 + (1 - lift0) * ease.out(Math.min(1, p * 1.6)));
+    }, { alive: () => !view.destroyed && this.drag?.view === view });
+    const [tx, ty] = TRAY_CENTERS[index];
+    this.splash(tx, ty + 8, 4, 0.8);
     this.onMove(e);
   }
 
@@ -375,37 +478,105 @@ export class GameView {
     d.fingerY = p.y;
     const cx = p.x;
     const cy = p.y - DRAG_LIFT - d.view.pxH / 2;
+    if (d.lastX !== null) d.movedX += cx - d.lastX;
+    d.lastX = cx;
     d.view.position.set(cx, cy);
     const col = Math.round((cx - d.view.pxW / 2 - GRID_X) / STEP);
     const row = Math.round((cy - d.view.pxH / 2 - GRID_Y) / STEP);
-    // um tique a cada casa do tabuleiro que a peca cruza
-    if ((col !== d.col || row !== d.row) && this.insideBoard(d.view.piece, col, row)) this.audio?.sfx.tick();
+    const changed = col !== d.col || row !== d.row;
     d.col = col;
     d.row = row;
+    const wasValid = d.valid;
     d.valid = this.game.canPlay(d.index, d.col, d.row);
     // na jogada guiada so vale o lugar que fecha a linha
     if (this.tutorial === 'drag' && (d.col !== TUTORIAL_MOVE.col || d.row !== TUTORIAL_MOVE.row)) d.valid = false;
+    if (!changed && wasValid === d.valid) return;
+
+    // a cada casa do tabuleiro que a peca cruza: um tique e uma ondinha na agua livre embaixo dela
+    if (changed && this.insideBoard(d.view.piece, col, row)) {
+      this.audio?.sfx.tick();
+      for (const [dx, dy] of d.view.piece.shape.cells) {
+        if (this.game.board[row + dy][col + dx] === null) this.ripple(col + dx, row + dy, 0.75, 360);
+      }
+    }
+    this.updateTarget();
+  }
+
+  /** Recalcula o que acontece se a peca for solta agora: fileiras que fecham e capivaras que se animam com isso. */
+  private updateTarget(): void {
+    const d = this.drag;
+    this.calmDown();
+    if (d) {
+      d.lines = d.valid ? fullLines(place(this.game.board, d.view.piece.shape, d.col, d.row, 0, [])) : { rows: [], cols: [] };
+      // quem esta na fileira que vai fechar relaxa e da pulinhos, em onda ao longo da fileira
+      const cheer = (c: number, r: number, along: number) => {
+        const tile = this.tiles[r][c];
+        if (!tile.visible || this.excited.includes(tile)) return;
+        tile.setPose('relax');
+        tile.setExcited(along * 0.7);
+        this.excited.push(tile);
+      };
+      for (const r of d.lines.rows) for (let c = 0; c < SIZE; c++) cheer(c, r, c);
+      for (const c of d.lines.cols) for (let r = 0; r < SIZE; r++) cheer(c, r, r);
+      d.view.setPose(d.lines.rows.length + d.lines.cols.length > 0 ? 'relax' : 'parada');
+    }
     this.drawGhost();
   }
 
-  /** Mostra onde a peca vai cair e acende a fileira que vai fechar. */
+  /** As capivaras animadas pela fileira prestes a fechar voltam ao normal. */
+  private calmDown(): void {
+    const pose = this.currentPose();
+    for (const tile of this.excited) {
+      tile.setExcited(null);
+      tile.setPose(pose);
+    }
+    this.excited.length = 0;
+  }
+
+  /**
+   * Desenha na agua, embaixo das capivaras, onde a peca vai cair e a fileira que vai fechar.
+   * A fileira pulsa: enquanto houver uma, o desenho e refeito a cada quadro.
+   */
   private drawGhost(): void {
     const g = this.ghost;
     g.clear();
     const d = this.drag;
     if (!d || !d.valid) return;
-    const shape = d.view.piece.shape;
-    const after = place(this.game.board, shape, d.col, d.row, 0, []);
-    const lines = fullLines(after);
-    for (const r of lines.rows) g.roundRect(GRID_X - 2, cellY(r) - 2, STEP * SIZE + 2, CELL + 4, 8).fill({ color: 0xfff3b0, alpha: 0.55 });
-    for (const c of lines.cols) g.roundRect(cellX(c) - 2, GRID_Y - 2, CELL + 4, STEP * SIZE + 2, 8).fill({ color: 0xfff3b0, alpha: 0.55 });
-    for (const [dx, dy] of shape.cells) g.roundRect(cellX(d.col + dx), cellY(d.row + dy), CELL, CELL, 6).fill({ color: COLORS.white, alpha: 0.5 });
+    const pulse = 0.5 + 0.5 * Math.sin((this.time / 520) * Math.PI * 2);
+    for (const r of d.lines.rows) {
+      g.roundRect(GRID_X - 3, cellY(r) - 3, STEP * (SIZE - 1) + CELL + 6, CELL + 6, 9)
+        .fill({ color: GLOW, alpha: 0.8 + 0.18 * pulse })
+        .stroke({ width: 2.5, color: COLORS.white, alpha: 0.55 + 0.45 * pulse });
+    }
+    for (const c of d.lines.cols) {
+      g.roundRect(cellX(c) - 3, GRID_Y - 3, CELL + 6, STEP * (SIZE - 1) + CELL + 6, 9)
+        .fill({ color: GLOW, alpha: 0.8 + 0.18 * pulse })
+        .stroke({ width: 2.5, color: COLORS.white, alpha: 0.55 + 0.45 * pulse });
+    }
+    // o destino: casas claras com contorno, que aparecem em volta das capivaras carregadas
+    for (const [dx, dy] of d.view.piece.shape.cells) {
+      g.roundRect(cellX(d.col + dx) + 1.5, cellY(d.row + dy) + 1.5, CELL - 3, CELL - 3, 6)
+        .fill({ color: COLORS.white, alpha: 0.5 })
+        .stroke({ width: 3, color: COLORS.white, alpha: 0.95 });
+    }
+  }
+
+  /** A peca carregada inclina para o lado em que vai e endireita quando para. */
+  private swayDrag(ms: number): void {
+    const d = this.drag;
+    if (!d || ms <= 0) return;
+    const speed = (d.movedX / ms) * 1000;
+    d.movedX = 0;
+    const want = clamp(speed * 0.00022, -DRAG_TILT, DRAG_TILT);
+    d.view.setTilt(d.view.tilt + (want - d.view.tilt) * (1 - Math.exp(-ms / 70)));
+    if (d.lines.rows.length + d.lines.cols.length > 0) this.drawGhost();
   }
 
   private onUp(): void {
     const d = this.drag;
     if (!d) return;
     this.drag = null;
+    this.calmDown();
     this.ghost.clear();
     const result = d.valid ? this.game.play(d.index, d.col, d.row) : null;
     if (!result) {
@@ -414,19 +585,27 @@ export class GameView {
       const [tx, ty] = TRAY_CENTERS[d.index];
       const { x, y } = d.view.position;
       const s0 = d.view.scale.x;
+      const lift0 = d.view.lift;
+      const tilt0 = d.view.tilt;
+      d.view.setPose('parada');
       this.trayLayer.addChild(d.view);
-      this.tweens.add(160, (p) => {
+      this.tweens.add(200, (p) => {
         const k = ease.out(p);
         d.view.position.set(x + (tx - x) * k, y + (ty - y) * k);
         d.view.scale.set(s0 + (d.view.trayScale - s0) * k);
-      }, { alive: () => !d.view.destroyed });
+        d.view.setLift(lift0 * (1 - k));
+        d.view.setTilt(tilt0 * (1 - k));
+      }, { alive: () => !d.view.destroyed && this.drag?.view !== d.view });
       return;
     }
     const center = { x: cellX(d.col) + d.view.pxW / 2, y: cellY(d.row) + d.view.pxH / 2 };
+    // de onde as capivaras caem: a peca estava no ar, deslocada do lugar em que encaixa
+    const from = { x: d.view.x - center.x, y: d.view.y - DRAG_HEIGHT * d.view.lift - center.y };
     d.view.destroy({ children: true });
     this.trayViews[d.index] = null;
-    this.sound('encaixar');
-    this.applyResult(result, center);
+    // o som e a vibracao entram quando a peca bate na agua
+    this.sound('encaixar', FALL_MS);
+    this.applyResult(result, center, from);
   }
 
   /** A peca inteira esta sobre casas do tabuleiro. */
@@ -439,9 +618,23 @@ export class GameView {
     this.audio?.sfx.play(id, { delay: delayMs / 1000 });
   }
 
+  /** Vibra o aparelho; a chave Efeitos do painel desliga a vibracao junto com os sons. */
+  private buzz(pattern: number | number[]): void {
+    if (this.audio && !this.audio.sfx.enabled) return;
+    buzz(pattern);
+  }
+
+  /** Chama `fn` depois de `ms`, a nao ser que outra partida tenha comecado no meio do caminho. */
+  private later(ms: number, fn: () => void): void {
+    const generation = this.generation;
+    this.tweens.after(ms, () => {
+      if (generation === this.generation) fn();
+    });
+  }
+
   // ---------- resultado da jogada ----------
 
-  private applyResult(result: MoveResult, center: { x: number; y: number }): void {
+  private applyResult(result: MoveResult, center: { x: number; y: number }, from: { x: number; y: number }): void {
     this.syncBoard();
 
     if (this.tutorial === 'explain') {
@@ -456,44 +649,108 @@ export class GameView {
       this.tweens.after(550, () => this.setCaption(CAPTION_RULE));
     }
 
-    // capivaras recem-encaixadas amassam ao cair na agua
+    const lineCount = result.lines.rows.length + result.lines.cols.length;
+    const placedAt = new Set(result.placed.map((c) => c.row * SIZE + c.col));
+    // centro da peca em casas: dele partem o balanco das vizinhas e a cascata da limpeza
+    const origin = { col: (center.x - GRID_X - CELL / 2) / STEP, row: (center.y - GRID_Y - CELL / 2) / STEP };
+
+    // --- encaixar: as capivaras caem do dedo ate a agua, amassam e quicam ---
     for (const cell of result.placed) {
       const tile = this.tiles[cell.row][cell.col];
-      if (!tile.visible) continue;
-      this.tweens.add(120, (p) => tile.body.scale.set(1 + 0.08 * (1 - p), 0.85 + 0.15 * ease.out(p)), { done: () => tile.body.scale.set(1) });
-      this.splash(cellX(cell.col) + CELL / 2, cellY(cell.row) + CELL - 6, 2);
+      // a capivara que encaixou numa fileira completada ja saiu do tabuleiro: quem cai e a copia que vai saltar
+      if (tile.visible) this.dropIn(tile, from);
+    }
+    this.later(FALL_MS, () => {
+      this.buzz(HAPTIC.place);
+      for (const cell of result.placed) {
+        const x = cellX(cell.col) + CELL / 2;
+        this.splash(x, cellY(cell.row) + CELL - 9, 5);
+        this.ripple(cell.col, cell.row, 1.1, 480);
+      }
+      if (lineCount === 0) this.popup(`+${fmt(result.scoreGained)}`, center.x, center.y - 18, 17, COLORS.ink);
+    });
+    // as capivaras encostadas na peca levam um empurrao e balancam
+    for (let r = 0; r < SIZE; r++) {
+      for (let c = 0; c < SIZE; c++) {
+        const tile = this.tiles[r][c];
+        if (!tile.visible || placedAt.has(r * SIZE + c)) continue;
+        let px = 0;
+        let py = 0;
+        for (const cell of result.placed) {
+          if (Math.abs(cell.col - c) <= 1 && Math.abs(cell.row - r) <= 1) {
+            px += c - cell.col;
+            py += r - cell.row;
+          }
+        }
+        const len = Math.hypot(px, py);
+        if (len > 0) this.nudge(tile, px / len, py / len, 3.2, FALL_MS + 20);
+      }
     }
 
-    // capivaras limpas relaxam, sobem e somem
-    let flying = 0;
-    result.cleared.forEach((cell, i) => {
-      const fx = new CapyTile(this.tex, false);
-      fx.setLook(cell.tone, cell.orange);
-      fx.setPose('relax');
-      fx.position.set(cellX(cell.col), cellY(cell.row));
-      this.fxLayer.addChild(fx);
-      const delay = CLEAR_DELAY_MS + i * 12;
-      this.tweens.after(delay, () => this.splash(cellX(cell.col) + CELL / 2, cellY(cell.row) + CELL / 2, 6));
-      this.tweens.add(250, (p) => {
-        fx.y = cellY(cell.row) - 8 * ease.out(p);
-        fx.alpha = 1 - p;
-      }, { delay, done: () => fx.destroy({ children: true }) });
-      // as laranjinhas saem uma depois da outra, para o som de cada uma nao cair em cima do da outra
-      if (cell.orange) this.flyOrange(cellX(cell.col) + ORANGE_CENTER.x, cellY(cell.row) + ORANGE_CENTER.y, delay + ORANGE_STAGGER_MS * flying++);
-    });
+    // --- eliminar: a fileira acende, as capivaras incham e saltam da agua em cascata a partir da peca ---
+    if (lineCount > 0) {
+      const plan = burstPlan(result.cleared.length, lineCount);
+      this.scoreHoldUntil = this.time + CLEAR_DELAY_MS;
+      this.orangesFlying += result.orangesGained;
+      this.lightBands(result.lines, lineCount);
+      let flying = 0;
+      // as laranjinhas saem na ordem da cascata, uma depois da outra, para o som de cada uma nao cair em cima do da outra
+      const ordered = result.cleared
+        .map((cell) => ({ cell, delay: CLEAR_DELAY_MS + cascadeDelay(cell.col - origin.col, cell.row - origin.row) }))
+        .sort((a, b) => a.delay - b.delay);
+      for (const { cell, delay } of ordered) {
+        const tile = new CapyTile(this.tex, false);
+        tile.setLook(cell.tone, cell.orange);
+        tile.setPose('relax');
+        tile.position.set(cellX(cell.col), cellY(cell.row));
+        this.leavingLayer.addChild(tile);
+        this.leaving.push({ tile, end: this.time + delay + POP_MS });
+        if (placedAt.has(cell.row * SIZE + cell.col)) this.dropIn(tile, from);
+        this.popOut(tile, delay, cell.col < origin.col ? -1 : 1);
+        this.later(delay, () => this.burst(cellX(cell.col) + CELL / 2, cellY(cell.row) + CELL / 2, plan.drops, plan.sparks, cell.col, cell.row));
+        if (cell.orange) this.flyOrange(cellX(cell.col) + ORANGE_CENTER.x, cellY(cell.row) + ORANGE_CENTER.y - POP_JUMP / 2, delay + 120 + ORANGE_STAGGER_MS * flying++);
+      }
+      // a onda da limpeza balanca quem ficou, mais forte perto da peca e com varias fileiras
+      for (let r = 0; r < SIZE; r++) {
+        for (let c = 0; c < SIZE; c++) {
+          const tile = this.tiles[r][c];
+          if (!tile.visible) continue;
+          const dc = c - origin.col;
+          const dr = r - origin.row;
+          const dist = Math.hypot(dc, dr) || 1;
+          const amp = Math.max(0.9, 3.6 - 0.35 * dist) * (1 + 0.25 * (lineCount - 1));
+          this.nudge(tile, dc / dist, dr / dist, amp, CLEAR_DELAY_MS + cascadeDelay(dc, dr));
+        }
+      }
 
-    if (result.cleared.length > 0) {
       // fileira limpa: o arpejo sobe com o combo, a agua respinga e as capivaras relaxam
       this.audio?.sfx.clear(result.combo, CLEAR_DELAY_MS / 1000);
       this.sound('respingo', CLEAR_DELAY_MS);
       this.sound('capi_suspiro', CLEAR_DELAY_MS);
+      this.later(CLEAR_DELAY_MS, () => {
+        this.buzz(HAPTIC.clear(lineCount));
+        const word = lineWord(lineCount);
+        const points = `+${fmt(result.scoreGained)}`;
+        const size = 24 + 3 * Math.min(lineCount, 4);
+        this.tweens.add(260, (p) => this.scoreText.scale.set(1 + 0.16 * Math.sin(Math.PI * p)));
+        if (!word) {
+          this.popup(points, center.x, center.y - 22, size, GOLD);
+          return;
+        }
+        // varias fileiras de uma vez: o tabuleiro treme, um clarao passa e uma palavra grande comemora,
+        // com os pontos logo abaixo dela
+        this.shake = { start: this.time, duration: 420, amp: shakeAmp(lineCount) };
+        this.tweens.add(300, (p) => (this.flash.alpha = 0.38 * (1 - ease.out(p))));
+        this.bigWord(word);
+        this.popup(points, W / 2, BOARD_MID_Y + 62, size, GOLD, 1100);
+      });
     }
+
     // o guincho toca quando o tabuleiro passa a assustar as capivaras, nao a cada jogada com ele cheio
     const scared = occupancy(this.game.board) > SCARED_OCCUPANCY;
     if (scared && !this.scared) this.sound('capi_guincho');
     this.scared = scared;
 
-    this.popup(`+${fmt(result.scoreGained)}`, center.x, center.y, result.lines.rows.length + result.lines.cols.length > 0 ? 22 : 16);
     if (result.combo >= 2 && result.cleared.length > 0) this.showCombo(`Combo ×${result.combo}`);
     if (result.emptyBoardBonus) this.showCombo('Banho vazio! +1.000');
 
@@ -509,19 +766,148 @@ export class GameView {
     }
   }
 
-  private splash(x: number, y: number, count: number): void {
+  // ---------- efeitos ----------
+
+  /** A capivara cai de onde a peca estava no ar ate a casa e, ao bater na agua, amassa e quica. */
+  private dropIn(tile: CapyTile, from: { x: number; y: number }): void {
+    tile.clearMotions();
+    tile.move(this.time, FALL_MS, (p, o) => {
+      const k = 1 - ease.in(p);
+      o.x += from.x * k;
+      o.y += from.y * k;
+    }, true);
+    tile.move(this.time + FALL_MS, LAND_MS, (p, o) => {
+      const q = squashSpring(p);
+      o.sy *= 1 - 0.16 * q;
+      o.sx *= 1 + 0.13 * q;
+    });
+  }
+
+  /** Empurrao: a capivara vai para o lado (dx, dy), volta e para. */
+  private nudge(tile: CapyTile, dx: number, dy: number, amp: number, delay: number): void {
+    tile.move(this.time + delay, 420, (p, o) => {
+      const w = wobble(p) * amp;
+      o.x += dx * w;
+      o.y += dy * w * 0.7;
+      o.rot += dx * w * 0.02;
+    });
+  }
+
+  /**
+   * A capivara limpa incha enquanto a fileira acende e, no instante `delay`, salta da agua girando e some no alto.
+   * `side` e o lado para onde ela gira.
+   */
+  private popOut(tile: CapyTile, delay: number, side: number): void {
+    const total = delay + POP_MS;
+    tile.move(this.time, total, (p, o) => {
+      const ms = p * total;
+      const swell = 1 + 0.12 * ease.out(clamp((ms - FALL_MS) / (delay - FALL_MS), 0, 1));
+      if (ms < delay) {
+        o.sx *= swell;
+        o.sy *= swell;
+        return;
+      }
+      const u = (ms - delay) / POP_MS;
+      tile.setLift(1);
+      // sobe rapido, incha no comeco do salto e encolhe ate sumir
+      const size = (swell + 0.2 * Math.sin(Math.PI * Math.min(1, u * 2.2))) * (u < 0.5 ? 1 : 1 - ease.in((u - 0.5) / 0.5));
+      o.y -= POP_JUMP * ease.out(u);
+      o.sx *= size;
+      o.sy *= size;
+      o.rot += side * 0.55 * u;
+      tile.alpha = u < 0.7 ? 1 : 1 - (u - 0.7) / 0.3;
+    });
+  }
+
+  /** As fileiras limpas acendem assim que a peca bate na agua e apagam enquanto as capivaras saltam. */
+  private lightBands(lines: Lines, lineCount: number): void {
+    const g = new Graphics();
+    for (const r of lines.rows) g.roundRect(GRID_X - 3, cellY(r) - 3, STEP * (SIZE - 1) + CELL + 6, CELL + 6, 9).fill(COLORS.white);
+    for (const c of lines.cols) g.roundRect(cellX(c) - 3, GRID_Y - 3, CELL + 6, STEP * (SIZE - 1) + CELL + 6, 9).fill(COLORS.white);
+    g.tint = GLOW;
+    g.alpha = 0.8;
+    this.bands.addChild(g);
+    const total = CLEAR_DELAY_MS + 380 + 50 * lineCount;
+    this.tweens.add(total, (p) => {
+      const ms = p * total;
+      // segue dourada desde o brilho do arrasto, estoura em branco no instante da limpeza e apaga
+      const lit = ms < CLEAR_DELAY_MS;
+      g.tint = lit ? GLOW : COLORS.white;
+      g.alpha = lit ? 0.8 + 0.18 * ease.out(ms / CLEAR_DELAY_MS) : 0.9 * (1 - ease.out((ms - CLEAR_DELAY_MS) / (total - CLEAR_DELAY_MS)));
+    }, { alive: () => !g.destroyed, done: () => g.destroy() });
+  }
+
+  /** Respingo: gotas que sobem em arco e caem. `power` aumenta altura e alcance. */
+  private splash(x: number, y: number, count: number, power = 1): void {
     for (let i = 0; i < count; i++) {
-      const drop = new Graphics();
-      drop.circle(0, 0, 1.5 + Math.random() * 2).fill({ color: COLORS.white, alpha: 0.9 });
-      drop.position.set(x, y);
-      this.fxLayer.addChild(drop);
-      const angle = Math.random() * Math.PI * 2;
-      const dist = 8 + Math.random() * 14;
-      this.tweens.add(400, (p) => {
-        drop.position.set(x + Math.cos(angle) * dist * ease.out(p), y + Math.sin(angle) * dist * ease.out(p) - 6 * p);
-        drop.alpha = 1 - p;
-      }, { done: () => drop.destroy() });
+      // abre em leque, com as gotas do meio subindo mais
+      const side = count === 1 ? 0 : (i / (count - 1)) * 2 - 1;
+      const size = 0.5 + Math.random() * 0.5;
+      this.sparks.spawn('drop', {
+        x: x + side * 11 + (Math.random() - 0.5) * 5,
+        y: y + (Math.random() - 0.5) * 5,
+        vx: (side * 75 + (Math.random() - 0.5) * 40) * power,
+        vy: -(95 + Math.random() * 80 + 45 * (1 - Math.abs(side))) * power,
+        gravity: 560,
+        life: 420 + Math.random() * 220,
+        delay: Math.random() * 50,
+        scale: [size * 0.7, size * 0.6],
+        fadeFrom: 0.65,
+      });
     }
+  }
+
+  /** Onda na agua da casa (col, row), embaixo das capivaras. */
+  private ripple(col: number, row: number, size: number, life: number): void {
+    this.ripples.spawn('ring', {
+      x: cellX(col) + CELL / 2, y: cellY(row) + CELL / 2 + 6, vx: 0, vy: 0, gravity: 0,
+      life, scale: [0.2 * size, size], alpha: 0.9, fadeFrom: 0.35,
+    });
+  }
+
+  /** O estouro de uma capivara limpa: onda, gotas para todo lado, brilhos dourados e um vapor que sobe. */
+  private burst(x: number, y: number, drops: number, sparks: number, col: number, row: number): void {
+    this.ripple(col, row, 1.25, 560);
+    for (let i = 0; i < drops; i++) {
+      const angle = -Math.PI / 2 + ((i + Math.random()) / drops - 0.5) * Math.PI * 1.5;
+      const speed = 120 + Math.random() * 110;
+      const size = 0.55 + Math.random() * 0.6;
+      this.sparks.spawn('drop', {
+        x, y: y + 6, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed - 40, gravity: 600,
+        life: 480 + Math.random() * 280, scale: [size, size * 0.5], fadeFrom: 0.65,
+      });
+    }
+    for (let i = 0; i < sparks; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 45 + Math.random() * 75;
+      const size = 0.75 + Math.random() * 0.75;
+      this.sparks.spawn('spark', {
+        x: x + Math.cos(angle) * 6, y: y - 8 + Math.sin(angle) * 6, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed - 55, gravity: 90,
+        life: 620 + Math.random() * 380, delay: Math.random() * 120, scale: [size, size * 0.25], fadeFrom: 0.55, spin: (Math.random() - 0.5) * 7,
+      });
+    }
+    this.sparks.spawn('puff', {
+      x: x + (Math.random() - 0.5) * 10, y: y - 4, vx: (Math.random() - 0.5) * 14, vy: -34, gravity: 0,
+      life: 820, delay: 90, scale: [0.6, 1.9], alpha: 0.75, fadeFrom: 0.2,
+    });
+  }
+
+  /** Palavra grande no meio do tabuleiro: estoura, segura um instante, sobe e some. */
+  private bigWord(text: string): void {
+    const t = label(text, 46, COLORS.white, '700');
+    t.style.stroke = { color: COLORS.ink, width: 7, join: 'round' };
+    t.style.dropShadow = { color: GOLD, alpha: 1, angle: Math.PI / 2, blur: 0, distance: 4 };
+    const y = BOARD_MID_Y - 8;
+    t.position.set(W / 2, y);
+    t.scale.set(0);
+    this.fxLayer.addChild(t);
+    this.tweens.add(1150, (p) => {
+      const ms = p * 1150;
+      t.scale.set(ms < 240 ? ease.backOut(ms / 240) * 1.05 : 1.05 - 0.05 * Math.min(1, (ms - 240) / 120));
+      t.rotation = -0.06 * (1 - Math.min(1, ms / 240));
+      t.y = y - (ms < 700 ? 0 : 26 * ease.in((ms - 700) / 450));
+      t.alpha = ms < 800 ? 1 : 1 - (ms - 800) / 350;
+    }, { delay: 70, alive: () => !t.destroyed, done: () => t.destroy() });
   }
 
   private flyOrange(x: number, y: number, delay: number): void {
@@ -540,20 +926,26 @@ export class GameView {
       delay,
       done: () => {
         o.destroy();
+        this.orangesFlying = Math.max(0, this.orangesFlying - 1);
+        this.refreshHud();
         this.sound('laranjinha');
         this.tweens.add(180, (p) => this.orangeText.scale.set(1 + 0.35 * Math.sin(Math.PI * p)));
       },
     });
   }
 
-  private popup(text: string, x: number, y: number, size: number): void {
-    const t = label(text, size, COLORS.ink, '700');
-    t.position.set(Math.min(W - 40, Math.max(40, x)), y);
+  /** Pontos da jogada: estouram acima da peca, sobem e somem. Com contorno claro, para ler sobre agua e capivara. */
+  private popup(text: string, x: number, y: number, size: number, color: number, life = 850): void {
+    const t = label(text, size, color, '700');
+    t.style.stroke = { color: color === COLORS.ink ? COLORS.white : COLORS.ink, width: size >= 22 ? 5 : 3.5, join: 'round' };
+    t.position.set(Math.min(W - 44, Math.max(44, x)), y);
+    t.scale.set(0);
     this.fxLayer.addChild(t);
-    this.tweens.add(700, (p) => {
-      t.y = y - 34 * ease.out(p);
-      t.alpha = p < 0.6 ? 1 : 1 - (p - 0.6) / 0.4;
-    }, { done: () => t.destroy() });
+    this.tweens.add(life, (p) => {
+      t.scale.set(p < 0.22 ? ease.backOut(p / 0.22) : 1);
+      t.y = y - 30 * ease.out(p);
+      t.alpha = p < 0.65 ? 1 : 1 - (p - 0.65) / 0.35;
+    }, { alive: () => !t.destroyed, done: () => t.destroy() });
   }
 
   private showCombo(text: string): void {
@@ -761,6 +1153,19 @@ export class GameView {
     this.scared = false;
     this.drag = null;
     this.ghost.clear();
+    // os efeitos da partida anterior param na hora
+    this.generation += 1;
+    this.scoreHoldUntil = 0;
+    this.orangesFlying = 0;
+    this.excited.length = 0;
+    for (const { tile } of this.leaving) tile.destroy({ children: true });
+    this.leaving.length = 0;
+    this.bands.removeChildren().forEach((c) => c.destroy());
+    this.ripples.reset();
+    this.sparks.reset();
+    this.shake.amp = 0;
+    this.flash.alpha = 0;
+    for (const row of this.tiles) for (const tile of row) tile.clearMotions();
     for (const view of this.trayViews) if (view && !view.destroyed) view.destroy({ children: true });
     this.trayViews = [null, null, null];
     this.syncBoard();
@@ -799,9 +1204,20 @@ export class GameView {
 
   // ---------- relogio ----------
 
+  /**
+   * Adianta o relogio do jogo. Um salto grande (aba que voltou do fundo, captura que pula 21 s) anda em passos
+   * curtos: assim o efeito agendado para o meio do salto nasce e termina dentro dele, em vez de estourar no fim.
+   */
   tick(ms: number): void {
+    for (let left = ms; left > 0; left -= MAX_STEP_MS) this.step(Math.min(left, MAX_STEP_MS));
+  }
+
+  private step(ms: number): void {
     this.time += ms;
+    this.ripples.tick(ms);
+    this.sparks.tick(ms);
     this.tweens.tick(ms);
+    this.swayDrag(ms);
 
     this.idle += ms;
     if (!this.sleeping && this.idle > SLEEP_AFTER_MS && !this.drag && !this.game.over) {
@@ -814,7 +1230,26 @@ export class GameView {
     for (const row of this.tiles) for (const tile of row) if (tile.visible) tile.animate(this.time);
     for (const view of this.trayViews) if (view && !view.destroyed) for (const tile of view.tiles) tile.animate(this.time);
 
-    if (this.shownScore !== this.game.score) {
+    // capivaras limpas: saltam e, terminado o salto, saem de cena
+    if (this.leaving.length > 0) {
+      let kept = 0;
+      for (const l of this.leaving) {
+        if (this.time >= l.end) {
+          l.tile.destroy({ children: true });
+          continue;
+        }
+        l.tile.animate(this.time);
+        this.leaving[kept++] = l;
+      }
+      this.leaving.length = kept;
+    }
+
+    const off = shakeOffset(this.time - this.shake.start, this.shake.duration, this.shake.amp);
+    this.board.position.set(off.x, off.y);
+
+    if (this.time < this.scoreHoldUntil) {
+      /* os pontos da limpeza ainda nao apareceram */
+    } else if (this.shownScore !== this.game.score) {
       const diff = this.game.score - this.shownScore;
       this.shownScore = Math.abs(diff) < 1 ? this.game.score : this.shownScore + diff * Math.min(1, ms / 120);
       this.scoreText.text = fmt(this.shownScore);
