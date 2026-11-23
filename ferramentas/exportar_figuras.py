@@ -1,11 +1,13 @@
-"""Exporta as figuras da capivara (768x768, uma por pose e tom) em versoes reduzidas para o jogo.
+"""Exporta as figuras da capivara (768x768, uma por pose e tom) e dos acessorios em versoes reduzidas para o jogo.
 
 Uso (a partir da pasta do prototipo):
     python ferramentas/exportar_figuras.py                      # usa os padroes abaixo
     python ferramentas/exportar_figuras.py --lados 44 88 132 176 --origem ../arte/capivara/tons --saida src/assets/capivara
 
-Grava `<saida>/<lado>/capi_{pose}_{tom}.png`. Os lados sao a celula de 44 pontos em 1x, 2x, 3x e 4x; o jogo
-escolhe, ao carregar, o menor lado que cobre os pixels reais da celula (ver src/ui/assets.ts).
+Grava `<saida>/<lado>/capi_{pose}_{tom}.png` e `<saida-acessorios>/<lado>/acess_{nome}.png`. Os lados sao a celula
+de 44 pontos em 1x, 2x, 3x e 4x; o jogo escolhe, ao carregar, o menor lado que cobre os pixels reais da celula
+(ver src/ui/assets.ts). O acessorio esta na mesma caixa de 768x768 da capivara e e reduzido do mesmo jeito: no jogo
+e so sobrepor, no mesmo lado.
 
 A reducao e feita com alfa pre-multiplicado, para a borda nao puxar cor de pixel transparente, e em ponto
 flutuante. Em 8 bits o filtro Lanczos estoura a cor na borda enquanto o alfa satura em 255, e sobra um contorno
@@ -21,6 +23,7 @@ from PIL import Image
 
 POSES = ["parada", "relax", "susto", "dormindo"]
 TONS = ["areia", "caramelo", "canela", "castanho"]
+ACESSORIOS = ["laranjinha", "chapeu", "toalhinha", "patinho", "flor", "oculos", "gorro", "coroa"]
 AQUI = Path(__file__).resolve().parent.parent
 
 
@@ -40,6 +43,8 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--origem", type=Path, default=AQUI.parent / "arte" / "capivara" / "tons")
     p.add_argument("--saida", type=Path, default=AQUI / "src" / "assets" / "capivara")
+    p.add_argument("--origem-acessorios", type=Path, default=AQUI.parent / "arte" / "acessorios")
+    p.add_argument("--saida-acessorios", type=Path, default=AQUI / "src" / "assets" / "acessorios")
     p.add_argument("--lados", type=int, nargs="+", default=[44, 88, 132, 176], help="lados dos PNGs de saida, em pixels")
     args = p.parse_args()
 
@@ -53,6 +58,15 @@ def main() -> None:
                 reduzir(Image.open(args.origem / nome), lado).save(pasta / nome, optimize=True)
                 total += (pasta / nome).stat().st_size
         print(f"16 figuras de {lado}x{lado} em {pasta} ({total / 1024:.0f} KB no total)")
+
+        pasta = args.saida_acessorios / str(lado)
+        pasta.mkdir(parents=True, exist_ok=True)
+        total = 0
+        for acessorio in ACESSORIOS:
+            nome = f"acess_{acessorio}.png"
+            reduzir(Image.open(args.origem_acessorios / nome), lado).save(pasta / nome, optimize=True)
+            total += (pasta / nome).stat().st_size
+        print(f"{len(ACESSORIOS)} acessorios de {lado}x{lado} em {pasta} ({total / 1024:.0f} KB no total)")
 
 
 if __name__ == "__main__":

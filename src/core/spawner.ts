@@ -8,10 +8,16 @@ export interface Piece {
   tone: number;
   /** Uma marca por celula, na ordem de `shape.cells`. */
   oranges: boolean[];
+  /** A vaga do bando que cada capivara usa (de 0 a `VISUAL_SLOTS` - 1) ou null, na ordem de `shape.cells`. */
+  visuals: (number | null)[];
 }
 
 export const TONES = 4;
 const ORANGE_CHANCE = 1 / 8;
+/** O bando tem ate 3 visuais (acessorios); cada capivara sorteada usa o de uma das vagas. */
+export const VISUAL_SLOTS = 3;
+/** Parte das capivaras sem laranja que nasce com um visual do bando. */
+export const VISUAL_CHANCE = 1 / 3;
 const GUARANTEED_TRAYS = 10;
 const CROWDED_OCCUPANCY = 0.6;
 const SMALL_PIECE_MAX_CELLS = 3;
@@ -73,10 +79,20 @@ function pickShape(rng: Rng, occ: number): Shape {
   return SHAPES[SHAPES.length - 1];
 }
 
+/**
+ * O visual de uma capivara: quem carrega laranja nao usa (os dois ficam no topo da cabeca); das outras,
+ * `VISUAL_CHANCE` usa o visual de uma vaga do bando, sorteada por capivara.
+ */
+export function pickVisual(orange: boolean, rng: Rng): number | null {
+  if (orange || rng() >= VISUAL_CHANCE) return null;
+  return Math.floor(rng() * VISUAL_SLOTS);
+}
+
 function makePiece(shape: Shape, rng: Rng): Piece {
   const tone = Math.floor(rng() * TONES);
   const oranges = shape.cells.map(() => rng() < ORANGE_CHANCE);
-  return { shape, tone, oranges };
+  const visuals = oranges.map((orange) => pickVisual(orange, rng));
+  return { shape, tone, oranges, visuals };
 }
 
 /**

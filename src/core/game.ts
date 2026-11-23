@@ -16,6 +16,7 @@ export interface PlacedCell {
   row: number;
   tone: number;
   orange: boolean;
+  visual: number | null;
 }
 
 export interface MoveResult {
@@ -69,8 +70,14 @@ export class Game {
   static restore(s: GameSnapshot): Game {
     const g = new Game(s.seed);
     g.rng = createRng(s.rngState);
-    g.board = s.board.map((row) => row.map((c) => (c ? { ...c } : null)));
-    g.tray = s.tray.map((p) => (p ? { shape: shapeById(p.shape.id), tone: p.tone, oranges: p.oranges.slice() } : null));
+    // partida salva antes de existirem os visuais nao traz o campo: as capivaras dela ficam sem acessorio
+    g.board = s.board.map((row) => row.map((c) => (c ? { tone: c.tone, orange: c.orange, visual: c.visual ?? null } : null)));
+    g.tray = s.tray.map((p) => {
+      if (!p) return null;
+      // a forma vale pelo `id`: o resto dela vem da lista de formas, nao do que foi salvo
+      const shape = shapeById(p.shape.id);
+      return { shape, tone: p.tone, oranges: p.oranges.slice(), visuals: shape.cells.map((_, i) => p.visuals?.[i] ?? null) };
+    });
     g.score = s.score;
     g.combo = s.combo;
     g.dry = s.dry;
@@ -86,7 +93,7 @@ export class Game {
       seed: this.seed,
       rngState: this.rng.state(),
       board: this.board.map((row) => row.map((c) => (c ? { ...c } : null))),
-      tray: this.tray.map((p) => (p ? { shape: p.shape, tone: p.tone, oranges: p.oranges.slice() } : null)),
+      tray: this.tray.map((p) => (p ? { shape: p.shape, tone: p.tone, oranges: p.oranges.slice(), visuals: p.visuals.slice() } : null)),
       score: this.score,
       combo: this.combo,
       dry: this.dry,
@@ -107,8 +114,14 @@ export class Game {
     if (!this.canPlay(trayIndex, col, row)) return null;
     const piece = this.tray[trayIndex]!;
 
-    const placedBoard = place(this.board, piece.shape, col, row, piece.tone, piece.oranges);
-    const placed = piece.shape.cells.map(([dx, dy], i) => ({ col: col + dx, row: row + dy, tone: piece.tone, orange: piece.oranges[i] === true }));
+    const placedBoard = place(this.board, piece.shape, col, row, piece.tone, piece.oranges, piece.visuals);
+    const placed = piece.shape.cells.map(([dx, dy], i) => ({
+      col: col + dx,
+      row: row + dy,
+      tone: piece.tone,
+      orange: piece.oranges[i] === true,
+      visual: piece.visuals[i] ?? null,
+    }));
     const lines = fullLines(placedBoard);
     const lineCount = lines.rows.length + lines.cols.length;
     const { board, cleared } = lineCount > 0 ? clearLines(placedBoard, lines) : { board: placedBoard, cleared: [] };

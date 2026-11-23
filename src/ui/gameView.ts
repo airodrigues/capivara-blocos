@@ -3,6 +3,7 @@ import { Game, SIZE, TUTORIAL_MOVE, fullLines, occupancy, place, tutorialSnapsho
 import type { Music } from '../audio/music';
 import type { Sfx } from '../audio/sfx';
 import type { Textures } from './assets';
+import { ACCESSORIES, BANDO_MAX, accessoryFor, parseBando, toggleBando, type Accessory } from './bando';
 import { CapyTile } from './capyTile';
 import { burstPlan, cascadeDelay, clamp, lineWord, shakeAmp, shakeOffset, squashSpring, wobble } from './fxMath';
 import { HAPTIC, buzz } from './haptics';
@@ -17,6 +18,9 @@ const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 const SAVE_KEY = 'capivara-blocos.partida';
 const RECORD_KEY = 'capivara-blocos.recorde';
 const TUTORIAL_KEY = 'capivara-blocos.tutorial-visto';
+const BANDO_KEY = 'capivara-blocos.bando';
+/** No painel de configuracoes, distancia entre uma opcao de acessorio e a seguinte, em pontos. */
+const BANDO_STEP = 56;
 const CAPTION_DRAG = 'Arraste a peça até completar a linha';
 const CAPTION_RULE = 'Linha ou coluna cheia some.\nO resto fica onde está.';
 const SLEEP_AFTER_MS = 20000;
@@ -98,18 +102,18 @@ class PieceView extends Container {
   /** Quanto a peca esta no ar: 0 na bandeja, 1 carregada. */
   lift = 0;
 
-  constructor(readonly piece: Piece, tex: Textures) {
+  constructor(readonly piece: Piece, tex: Textures, bando: readonly Accessory[]) {
     super();
     this.pxW = (piece.shape.width - 1) * STEP + CELL;
     this.pxH = (piece.shape.height - 1) * STEP + CELL;
-    piece.shape.cells.forEach(([dx, dy], i) => {
+    piece.shape.cells.forEach(([dx, dy]) => {
       const tile = new CapyTile(tex, true);
-      tile.setLook(piece.tone, piece.oranges[i] === true);
       tile.position.set(dx * STEP, dy * STEP);
       this.tiles.push(tile);
       this.body.addChild(tile);
       this.shadow.ellipse(dx * STEP + CELL / 2 + 2, dy * STEP + CELL - 5, 16, 6.5).fill(COLORS.ink);
     });
+    this.dress(bando);
     this.shadow.alpha = 0;
     this.body.pivot.set(this.pxW / 2, this.pxH / 2);
     this.body.position.set(this.pxW / 2, this.pxH / 2);
@@ -117,6 +121,11 @@ class PieceView extends Container {
     this.pivot.set(this.pxW / 2, this.pxH / 2);
     // pecas de 4 e 5 de comprimento encolhem um pouco mais para caber no espaco da bandeja
     this.trayScale = Math.min(TRAY_SCALE, TRAY_SLOT / Math.max(this.pxW, this.pxH));
+  }
+
+  /** Veste as capivaras da peca: tom, laranjinha e o acessorio que o bando da a cada uma. */
+  dress(bando: readonly Accessory[]): void {
+    this.tiles.forEach((tile, i) => tile.setLook(this.piece.tone, this.piece.oranges[i] === true, accessoryFor(bando, this.piece.visuals[i] ?? null)));
   }
 
   /** Levanta a peca da agua (k de 0 a 1): as capivaras sobem, a agua da bandeja some e a sombra aparece. */
@@ -211,6 +220,8 @@ export class GameView {
   private tiles: CapyTile[][] = [];
   private trayViews: (PieceView | null)[] = [null, null, null];
   private drag: Drag | null = null;
+  /** Os acessorios que o jogador escolheu (ate 3); a vaga de cada capivara vem do nucleo. Fica guardado no aparelho. */
+  private bando: Accessory[] = parseBando(storageGet(BANDO_KEY));
 
   private scoreText = label('0', 40, COLORS.ink, '700');
   private recordText = label('', 14, COLORS.inkSoft);
@@ -397,7 +408,7 @@ export class GameView {
         const tile = this.tiles[r][c];
         tile.visible = cell !== null;
         if (cell) {
-          tile.setLook(cell.tone, cell.orange);
+          tile.setLook(cell.tone, cell.orange, accessoryFor(this.bando, cell.visual));
           tile.setPose(pose);
         } else {
           tile.clearMotions();
@@ -412,12 +423,29 @@ export class GameView {
     for (const view of [...this.trayViews, this.drag?.view]) if (view && !view.destroyed) for (const tile of view.tiles) tile.refresh();
   }
 
+  get currentBando(): readonly Accessory[] {
+    return this.bando;
+  }
+
+  /** Troca o bando: as capivaras do tabuleiro, da bandeja e da peca carregada mudam de acessorio na hora. */
+  setBando(bando: readonly Accessory[]): void {
+    this.bando = parseBando(JSON.stringify(bando));
+    storageSet(BANDO_KEY, JSON.stringify(this.bando));
+    for (let r = 0; r < SIZE; r++) {
+      for (let c = 0; c < SIZE; c++) {
+        const cell = this.game.board[r][c];
+        if (cell) this.tiles[r][c].setLook(cell.tone, cell.orange, accessoryFor(this.bando, cell.visual));
+      }
+    }
+    for (const view of [...this.trayViews, this.drag?.view]) if (view && !view.destroyed) view.dress(this.bando);
+  }
+
   private fillTray(animate: boolean): void {
     this.game.tray.forEach((piece, i) => {
       this.trayViews[i]?.destroy({ children: true });
       this.trayViews[i] = null;
       if (!piece) return;
-      const view = new PieceView(piece, this.tex);
+      const view = new PieceView(piece, this.tex, this.bando);
       view.position.set(...TRAY_CENTERS[i]);
       view.scale.set(animate ? 0 : view.trayScale);
       this.trayLayer.addChild(view);
@@ -700,7 +728,7 @@ export class GameView {
         .sort((a, b) => a.delay - b.delay);
       for (const { cell, delay } of ordered) {
         const tile = new CapyTile(this.tex, false);
-        tile.setLook(cell.tone, cell.orange);
+        tile.setLook(cell.tone, cell.orange, accessoryFor(this.bando, cell.visual));
         tile.setPose('relax');
         tile.position.set(cellX(cell.col), cellY(cell.row));
         this.leavingLayer.addChild(tile);
@@ -992,7 +1020,7 @@ export class GameView {
     return this.game.score >= this.record && this.game.score > 0;
   }
 
-  /** Painel de configuracoes: as chaves Musica e Efeitos, independentes, e o recomecar partida. */
+  /** Painel de configuracoes: as chaves Musica e Efeitos, independentes, a escolha do bando e o recomecar partida. */
   private showSettings(): void {
     if (this.overlay.children.length > 0) return;
     this.sound('botao');
@@ -1000,10 +1028,10 @@ export class GameView {
     dim.rect(0, 0, W, H).fill({ color: 0x1d2a30, alpha: 0.6 });
     dim.eventMode = 'static';
     const panel = new Graphics();
-    panel.roundRect(45, 262, 300, 320, 24).fill(COLORS.white);
+    panel.roundRect(45, 191, 300, 462, 24).fill(COLORS.white);
     panel.eventMode = 'none';
     const title = label('Configurações', 24, COLORS.ink, '700');
-    title.position.set(195, 304);
+    title.position.set(195, 233);
     this.overlay.addChild(dim, panel, title);
 
     const audio = this.audio;
@@ -1014,7 +1042,7 @@ export class GameView {
         ]
       : [];
     switches.forEach(([name, isOn, set], i) => {
-      const y = 360 + i * 56;
+      const y = 289 + i * 56;
       const text = label(name, 18, COLORS.ink, '700');
       text.anchor.set(0, 0.5);
       text.position.set(75, y);
@@ -1039,8 +1067,56 @@ export class GameView {
       this.overlay.addChild(text, toggle);
     });
 
+    // o bando, enquanto a tela "Meu bando" nao existe: os 7 acessorios, cada um sobre uma capivara (a figura solta
+    // nao serve de icone: traz a sombra de contato e o recorte da orelha). Tocar liga ou desliga, ate 3.
+    const bandoTitle = label('Bando', 18, COLORS.ink, '700');
+    bandoTitle.anchor.set(0, 0.5);
+    bandoTitle.position.set(75, 397);
+    const bandoCount = label('', 14, COLORS.inkSoft);
+    bandoCount.anchor.set(1, 0.5);
+    bandoCount.position.set(315, 397);
+    this.overlay.addChild(bandoTitle, bandoCount);
+    const options: { item: Accessory; tile: CapyTile; mark: Graphics }[] = [];
+    const drawBando = () => {
+      bandoCount.text = `${this.bando.length} de ${BANDO_MAX}`;
+      for (const { item, tile, mark } of options) {
+        const on = this.bando.includes(item);
+        mark.visible = on;
+        tile.alpha = on ? 1 : 0.5;
+      }
+    };
+    ACCESSORIES.forEach((item, i) => {
+      // duas fileiras, 4 em cima e 3 embaixo, com a capivara no tamanho em que aparece no tabuleiro
+      const inRow = i < 4 ? 4 : 3;
+      const x = W / 2 - ((inRow - 1) * BANDO_STEP + CELL) / 2 + (i < 4 ? i : i - 4) * BANDO_STEP;
+      const y = i < 4 ? 418 : 474;
+      const tile = new CapyTile(this.tex, true);
+      tile.setLook(1, false, item);
+      tile.position.set(x, y);
+      const mark = new Graphics();
+      mark.roundRect(x - 3, y - 3, CELL + 6, CELL + 6, 9).stroke({ width: 3, color: COLORS.orange });
+      const zone = new Graphics();
+      zone.rect(x - 6, y - 6, CELL + 12, CELL + 12).fill({ color: COLORS.white, alpha: 0.001 });
+      zone.eventMode = 'static';
+      zone.cursor = 'pointer';
+      zone.on('pointertap', () => {
+        const next = toggleBando(this.bando, item);
+        if (next.length === this.bando.length) {
+          // bando cheio: o contador pulsa para dizer que e preciso tirar um antes
+          this.tweens.add(260, (p) => bandoCount.scale.set(1 + 0.3 * Math.sin(Math.PI * p)), { alive: () => !bandoCount.destroyed });
+          return;
+        }
+        this.setBando(next);
+        drawBando();
+        this.sound('botao');
+      });
+      options.push({ item, tile, mark });
+      this.overlay.addChild(tile, mark, zone);
+    });
+    drawBando();
+
     const restart = new Graphics();
-    restart.roundRect(95, 456, 200, 44, 22).fill(COLORS.white).stroke({ width: 2, color: COLORS.inkSoft });
+    restart.roundRect(95, 534, 200, 44, 22).fill(COLORS.white).stroke({ width: 2, color: COLORS.inkSoft });
     restart.eventMode = 'static';
     restart.cursor = 'pointer';
     restart.on('pointertap', () => {
@@ -1048,10 +1124,10 @@ export class GameView {
       this.newGame();
     });
     const restartText = label('Recomeçar partida', 16, COLORS.ink, '700');
-    restartText.position.set(195, 478);
+    restartText.position.set(195, 556);
 
     const close = new Graphics();
-    close.roundRect(95, 514, 200, 48, 24).fill(COLORS.orange);
+    close.roundRect(95, 592, 200, 48, 24).fill(COLORS.orange);
     close.eventMode = 'static';
     close.cursor = 'pointer';
     close.on('pointertap', () => {
@@ -1059,7 +1135,7 @@ export class GameView {
       this.closeOverlay();
     });
     const closeText = label('Fechar', 18, COLORS.white, '700');
-    closeText.position.set(195, 538);
+    closeText.position.set(195, 616);
 
     this.overlay.addChild(restart, restartText, close, closeText);
     this.overlay.alpha = 0;

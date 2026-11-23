@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { SIZE, canPlace, clearLines, createBoard, fitsAnywhere, fullLines, place, type Board } from '../../src/core/board';
 import { SHAPES, shapeById, type Shape } from '../../src/core/pieces';
 import { createRng } from '../../src/core/rng';
-import { lineCompleters, nextTray, shapeWeight, trayFitsInSomeOrder } from '../../src/core/spawner';
+import { VISUAL_CHANCE, VISUAL_SLOTS, lineCompleters, nextTray, pickVisual, shapeWeight, trayFitsInSomeOrder } from '../../src/core/spawner';
 
 const one = shapeById('um');
 
@@ -111,6 +111,7 @@ describe('nextTray', () => {
       expect(SHAPES).toContain(p.shape);
       expect([0, 1, 2, 3]).toContain(p.tone);
       expect(p.oranges).toHaveLength(p.shape.size);
+      expect(p.visuals).toHaveLength(p.shape.size);
     }
   });
 
@@ -160,6 +161,34 @@ describe('nextTray', () => {
     }
     expect(oranges / cells).toBeGreaterThan(0.09);
     expect(oranges / cells).toBeLessThan(0.16);
+  });
+
+  test('capivara com laranja nunca usa visual do bando, e o sorteio dela nao gasta o gerador', () => {
+    const rng = createRng(77);
+    const before = rng.state();
+    for (let i = 0; i < 50; i++) expect(pickVisual(true, rng)).toBeNull();
+    expect(rng.state()).toBe(before);
+  });
+
+  test('das capivaras sem laranja, cerca de 1 em cada 3 usa um visual, repartido entre as vagas do bando', () => {
+    const rng = createRng(321);
+    const perSlot = Array<number>(VISUAL_SLOTS).fill(0);
+    let plain = 0;
+    for (let i = 0; i < 400; i++) {
+      for (const p of nextTray(createBoard(), rng, 20)) {
+        p.visuals.forEach((visual, k) => {
+          if (p.oranges[k]) {
+            expect(visual).toBeNull();
+            return;
+          }
+          plain++;
+          if (visual !== null) perSlot[visual]++;
+        });
+      }
+    }
+    const dressed = perSlot.reduce((a, b) => a + b, 0);
+    expect(Math.abs(dressed / plain - VISUAL_CHANCE)).toBeLessThan(0.04);
+    for (const n of perSlot) expect(Math.abs(n / dressed - 1 / VISUAL_SLOTS)).toBeLessThan(0.05);
   });
 
   test('uma peca que fecha fileira aparece em bem mais bandejas do que por acaso', () => {

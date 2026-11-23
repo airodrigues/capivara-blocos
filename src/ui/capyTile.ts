@@ -1,11 +1,10 @@
 import { Container, Graphics, Sprite } from 'pixi.js';
 import type { Textures } from './assets';
+import type { Accessory } from './bando';
 import { CELL, COLORS, HEAD_ANCHOR, TONE_NAMES, type Pose } from './layout';
 
-/** Agua, linha d'agua e laranja sao imagens de 300 px por celula. */
+/** Agua e linha d'agua sao imagens de 300 px por celula. */
 const SCALE = CELL / 300;
-/** Na imagem da laranja, o centro da base da laranja fica neste ponto. */
-const ORANGE_BASE = { x: 150, y: 80 };
 
 /** O "z" do sono nasce ao lado da cabeca e sobe para o canto livre da celula, em pontos. */
 const Z_FROM = { x: HEAD_ANCHOR.x * CELL - 7, y: HEAD_ANCHOR.y * CELL - 3 };
@@ -52,8 +51,9 @@ interface Motion {
 }
 
 /**
- * Uma capivara numa celula de 44 pontos, em camadas: agua (opcional), capivara, laranja, linha d'agua e o "z" do sono.
- * A capivara amassa e boia em torno do centro da base.
+ * Uma capivara numa celula de 44 pontos, em camadas: agua (opcional), capivara, o que ela usa na cabeca (laranjinha
+ * ou acessorio do bando), linha d'agua e o "z" do sono.
+ * A capivara amassa e boia em torno do centro da base, e o que esta na cabeca dela vai junto, por estar no mesmo `body`.
  */
 export class CapyTile extends Container {
   /** Pixels reais da tela por ponto do jogo (escala da janela x densidade). Quem redimensiona a tela atualiza. */
@@ -61,7 +61,8 @@ export class CapyTile extends Container {
 
   readonly body = new Container();
   private capy: Sprite;
-  private orange: Sprite;
+  /** Laranjinha ou acessorio: figura na mesma caixa da capivara, sobreposta nela (a cabeca fica no mesmo lugar nas 4 poses). */
+  private worn = new Sprite();
   private water: Sprite | null = null;
   private line: Sprite;
   private zzz = sleepZ();
@@ -72,6 +73,8 @@ export class CapyTile extends Container {
   private excited: number | null = null;
   private tone = 0;
   private pose: Pose = 'parada';
+  private orange = false;
+  private accessory: Accessory | null = null;
   /** Fase propria para as capivaras nao boiarem em sincronia. */
   readonly phase = Math.random() * Math.PI * 2;
 
@@ -84,21 +87,25 @@ export class CapyTile extends Container {
     if (withWater) this.water = this.addChild(layer(tex, 'agua_celula'));
     this.line = layer(tex, 'agua_linha');
     this.capy = new Sprite();
-    this.orange = layer(tex, 'laranja');
-    // a base da laranja apoia no topo da cabeca
-    this.orange.position.set(HEAD_ANCHOR.x * CELL - ORANGE_BASE.x * SCALE, HEAD_ANCHOR.y * CELL - ORANGE_BASE.y * SCALE);
-    this.orange.visible = false;
-    this.body.addChild(this.capy, this.orange);
+    this.body.addChild(this.capy, this.worn);
     this.body.pivot.set(CELL / 2, CELL);
     this.body.position.set(CELL / 2, CELL);
     this.addChild(this.body, this.line, this.zzz);
     this.refresh();
   }
 
-  setLook(tone: number, orange: boolean): void {
+  /** A laranjinha e o acessorio ocupam o mesmo lugar na cabeca: quem carrega laranja nao mostra acessorio. */
+  setLook(tone: number, orange: boolean, accessory: Accessory | null = null): void {
     this.tone = tone;
-    this.orange.visible = orange;
+    this.orange = orange;
+    this.accessory = accessory;
     this.refresh();
+  }
+
+  /** Nome da figura que esta na cabeca (`acess_laranjinha`, `acess_chapeu`...), ou null quando nao ha nada. */
+  get wornName(): string | null {
+    if (this.orange) return 'acess_laranjinha';
+    return this.accessory ? `acess_${this.accessory}` : null;
   }
 
   setPose(pose: Pose): void {
@@ -107,12 +114,18 @@ export class CapyTile extends Container {
     this.refresh();
   }
 
-  /** Aplica a figura da pose e do tom atuais. Chamar tambem quando as texturas da capivara forem trocadas. */
+  /** Aplica a figura da pose e do tom atuais e a do que esta na cabeca. Chamar tambem quando as texturas forem trocadas. */
   refresh(): void {
     const texture = this.tex[`capi_${this.pose}_${TONE_NAMES[this.tone]}`];
     this.capy.texture = texture;
     // a caixa quadrada da figura vale uma celula, qualquer que seja o lado em pixels do arquivo
     this.capy.scale.set(CELL / texture.width);
+    const worn = this.wornName;
+    this.worn.visible = worn !== null;
+    if (worn !== null) {
+      this.worn.texture = this.tex[worn];
+      this.worn.scale.set(CELL / this.worn.texture.width);
+    }
     if (this.pose !== 'dormindo') this.zzz.visible = false;
   }
 

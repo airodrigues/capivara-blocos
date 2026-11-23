@@ -24,10 +24,10 @@ export const SETTINGS_BUTTON = { x: 12, y: 56, w: 32, h: 32 };
 export const HELP_BUTTON = { x: 52, y: 56, w: 32, h: 32 };
 export const CAPTION_POS = { x: 195, y: 208 };
 
-/** Topo da cabeca da capivara, em fracao da celula (de arte/capivara/capivara_medidas.json). Apoio da laranja. */
+/** Topo da cabeca da capivara, em fracao da celula (de arte/capivara/capivara_medidas.json). Apoio dos acessorios. */
 export const HEAD_ANCHOR = { x: 0.3841, y: 0.3802 };
-/** Centro da laranja desenhada sobre a cabeca, em pontos dentro da celula. */
-export const ORANGE_CENTER = { x: HEAD_ANCHOR.x * CELL, y: HEAD_ANCHOR.y * CELL - 4 };
+/** Centro da laranjinha sobre a cabeca, em pontos dentro da celula (`centro_fracao` em arte/acessorios/acessorios_medidas.json). */
+export const ORANGE_CENTER = { x: 0.3932 * CELL, y: 0.2526 * CELL };
 
 export const TONE_NAMES = ['areia', 'caramelo', 'canela', 'castanho'] as const;
 export type Pose = 'parada' | 'relax' | 'susto' | 'dormindo';

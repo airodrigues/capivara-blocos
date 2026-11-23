@@ -48,9 +48,9 @@ describe('tabuleiro', () => {
   test('place grava tom e laranja em cada celula e nao altera o tabuleiro original', () => {
     const original = createBoard();
     const b = place(original, line3h, 2, 5, 3, [false, true, false]);
-    expect(b[5][2]).toEqual({ tone: 3, orange: false });
-    expect(b[5][3]).toEqual({ tone: 3, orange: true });
-    expect(b[5][4]).toEqual({ tone: 3, orange: false });
+    expect(b[5][2]).toEqual({ tone: 3, orange: false, visual: null });
+    expect(b[5][3]).toEqual({ tone: 3, orange: true, visual: null });
+    expect(b[5][4]).toEqual({ tone: 3, orange: false, visual: null });
     expect(original[5][2]).toBeNull();
   });
 
@@ -80,14 +80,22 @@ describe('tabuleiro', () => {
     let b = place(createBoard(), line3h, 0, 0, 1, [false, true, false]);
     b = place(b, line5h, 3, 0, 1, noOranges(5));
     const { cleared } = clearLines(b, fullLines(b));
-    expect(cleared.filter((c) => c.orange)).toEqual([{ col: 1, row: 0, orange: true, tone: 1 }]);
+    expect(cleared.filter((c) => c.orange)).toEqual([{ col: 1, row: 0, orange: true, tone: 1, visual: null }]);
+  });
+
+  test('place grava o visual de cada capivara e clearLines devolve o visual de quem saiu', () => {
+    let b = place(createBoard(), line3h, 0, 0, 1, noOranges(3), [2, null, 0]);
+    expect(b[0].slice(0, 3).map((c) => c?.visual)).toEqual([2, null, 0]);
+    b = place(b, line5h, 3, 0, 1, noOranges(5));
+    const { cleared } = clearLines(b, fullLines(b));
+    expect(cleared.map((c) => c.visual)).toEqual([2, null, 0, null, null, null, null, null]);
   });
 
   test('clearLines nao mexe em celulas fora das fileiras limpas', () => {
     let b = fillRow(createBoard(), 0);
     b = place(b, one, 3, 4, 2, [true]);
     const { board } = clearLines(b, fullLines(b));
-    expect(board[4][3]).toEqual({ tone: 2, orange: true });
+    expect(board[4][3]).toEqual({ tone: 2, orange: true, visual: null });
   });
 
   test('occupancy e a fracao de celulas ocupadas', () => {

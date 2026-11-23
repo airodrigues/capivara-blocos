@@ -1,4 +1,4 @@
-import { Texture } from 'pixi.js';
+import { Texture, type Sprite } from 'pixi.js';
 import { describe, expect, test } from 'vitest';
 import type { Textures } from '../../src/ui/assets';
 import { CapyTile } from '../../src/ui/capyTile';
@@ -126,5 +126,82 @@ describe('impulsos da capivara', () => {
     const onBoard = new CapyTile(tex, false);
     onBoard.setLift(1);
     expect(onBoard.children[1].alpha).toBe(0);
+  });
+});
+
+describe('o que a capivara usa na cabeca', () => {
+  /** Uma textura propria por nome, para conferir qual figura foi aplicada. */
+  const made = new Map<string, Texture>();
+  const named = new Proxy({}, {
+    get: (_target, name: string) => {
+      if (!made.has(name)) made.set(name, new Texture({ source: Texture.WHITE.source }));
+      return made.get(name);
+    },
+  }) as Textures;
+  const wornOf = (tile: CapyTile) => tile.body.children[1] as Sprite;
+
+  test('sem laranja nem acessorio nao ha nada na cabeca', () => {
+    const tile = new CapyTile(named, false);
+    tile.setLook(2, false);
+    expect(tile.wornName).toBeNull();
+    expect(wornOf(tile).visible).toBe(false);
+  });
+
+  test('o acessorio do bando aparece com a figura dele, na mesma caixa da capivara', () => {
+    const tile = new CapyTile(named, false);
+    tile.setLook(2, false, 'chapeu');
+    const [capy, worn] = tile.body.children as Sprite[];
+    expect(tile.wornName).toBe('acess_chapeu');
+    expect(worn.visible).toBe(true);
+    expect(worn.texture).toBe(named['acess_chapeu']);
+    expect(worn.position.x).toBe(capy.position.x);
+    expect(worn.position.y).toBe(capy.position.y);
+    expect(worn.scale.x).toBe(capy.scale.x);
+  });
+
+  test('a laranjinha ocupa o lugar do acessorio: quem carrega laranja mostra so a laranja', () => {
+    const tile = new CapyTile(named, false);
+    tile.setLook(0, true, 'gorro');
+    expect(tile.wornName).toBe('acess_laranjinha');
+    expect(wornOf(tile).texture).toBe(named['acess_laranjinha']);
+    tile.setLook(0, false, 'gorro');
+    expect(wornOf(tile).texture).toBe(named['acess_gorro']);
+    tile.setLook(0, false, null);
+    expect(wornOf(tile).visible).toBe(false);
+  });
+
+  test('o acessorio fica entre a capivara e a linha d\'agua e vai junto com o corpo em todo movimento', () => {
+    const tile = new CapyTile(named, true);
+    tile.setLook(1, false, 'patinho');
+    // camadas: agua, corpo (capivara e, por cima, o acessorio), linha d'agua, "z"
+    const [, body, line] = tile.children;
+    expect(body).toBe(tile.body);
+    expect(tile.body.children).toHaveLength(2);
+    expect(wornOf(tile).parent).toBe(tile.body);
+    expect(tile.getChildIndex(line)).toBeGreaterThan(tile.getChildIndex(tile.body));
+    // um salto com amassar e giro mexe no corpo; o acessorio nao tem movimento proprio
+    tile.move(0, 100, (_p, o) => {
+      o.y -= 30;
+      o.sy *= 1.3;
+      o.rot += 0.2;
+    });
+    tile.animate(50);
+    expect(tile.body.y).toBeLessThan(CELL - 28);
+    expect(wornOf(tile).position.y).toBe(0);
+    expect(wornOf(tile).rotation).toBe(0);
+  });
+
+  test('trocar de pose mantem o acessorio, e `refresh` reaplica a figura dele quando as texturas mudam de lado', () => {
+    const tile = new CapyTile(named, false);
+    tile.setLook(3, false, 'coroa');
+    for (const pose of ['relax', 'susto', 'dormindo', 'parada'] as const) {
+      tile.setPose(pose);
+      expect(wornOf(tile).visible).toBe(true);
+      expect(wornOf(tile).texture).toBe(named['acess_coroa']);
+    }
+    const bigger = new Texture({ source: Texture.WHITE.source });
+    made.set('acess_coroa', bigger);
+    tile.refresh();
+    expect(wornOf(tile).texture).toBe(bigger);
   });
 });

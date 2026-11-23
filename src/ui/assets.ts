@@ -3,6 +3,8 @@ import { Texture } from 'pixi.js';
 const urls = import.meta.glob('../assets/*.png', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
 /** Figuras da capivara, uma pasta por lado em pixels (geradas por ferramentas/exportar_figuras.py). */
 const capyUrls = import.meta.glob('../assets/capivara/*/*.png', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
+/** Acessorios (laranjinha e os 7 do bando), nos mesmos lados e na mesma caixa da capivara: e so sobrepor. */
+const accessoryUrls = import.meta.glob('../assets/acessorios/*/*.png', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
 
 export type Textures = Record<string, Texture>;
 
@@ -32,18 +34,22 @@ async function load(entries: [string, string][]): Promise<Textures> {
   return out;
 }
 
-/** Carrega agua, linha d'agua e laranja. */
+/** Carrega a celula de agua e a linha d'agua. */
 export function loadTextures(): Promise<Textures> {
   return load(Object.entries(urls));
 }
 
 const capyCache = new Map<number, Promise<Textures>>();
 
-/** Carrega as 16 figuras da capivara (`capi_{pose}_{tom}`) no lado pedido. Cada lado e carregado uma vez so. */
+/**
+ * Carrega as 16 figuras da capivara (`capi_{pose}_{tom}`) e os 8 acessorios (`acess_{nome}`) no lado pedido.
+ * Vem juntos para a capivara e o que ela usa na cabeca terem sempre o mesmo lado. Cada lado e carregado uma vez so.
+ */
 export function loadCapyTextures(size: number): Promise<Textures> {
   let set = capyCache.get(size);
   if (!set) {
-    set = load(Object.entries(capyUrls).filter(([path]) => path.includes(`/capivara/${size}/`)));
+    const entries = [...Object.entries(capyUrls), ...Object.entries(accessoryUrls)];
+    set = load(entries.filter(([path]) => path.includes(`/capivara/${size}/`) || path.includes(`/acessorios/${size}/`)));
     capyCache.set(size, set);
   }
   return set;
