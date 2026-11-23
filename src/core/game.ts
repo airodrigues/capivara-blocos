@@ -1,8 +1,11 @@
-import { canPlace, clearLines, createBoard, fitsAnywhere, fullLines, occupancy, place, type Board, type ClearedCell, type Lines } from './board';
+import { canPlace, clearLines, createBoard, fitsAnywhere, fullLines, fullestLines, occupancy, place, type Board, type ClearedCell, type Lines } from './board';
 import { shapeById } from './pieces';
 import { createRng, type Rng } from './rng';
 import { EMPTY_BOARD_BONUS, moveScore, nextCombo } from './scoring';
-import { FRIEND_COUNT, friendForTray, nextTray, type Piece } from './spawner';
+import { FRIEND_COUNT, fittingTray, friendForTray, nextTray, trayFitsInSomeOrder, type Piece } from './spawner';
+
+/** Quantas fileiras ou colunas o reviver limpa: as mais cheias. */
+export const REVIVE_LINES = 2;
 
 export interface Move {
   /** Posicao da peca na bandeja: 0, 1 ou 2. */
@@ -40,6 +43,16 @@ export interface MoveResult {
   over: boolean;
 }
 
+/**
+ * O que uma ajuda tirou do tabuleiro. Ajuda nao da pontos nem mexe no combo; as laranjas das capivaras que sairam
+ * sao coletadas, e as que levavam amigo trazem o numero dele em `friend`, como na limpeza de uma jogada.
+ */
+export interface HelpResult {
+  lines: Lines;
+  cleared: ClearedCell[];
+  orangesGained: number;
+}
+
 export interface GameSnapshot {
   seed: number;
   rngState: number;
@@ -52,6 +65,8 @@ export interface GameSnapshot {
   trayNumber: number;
   over: boolean;
   moves: Move[];
+  /** O reviver ja foi usado nesta partida. Partida salva antes de existirem as ajudas nao traz o campo. */
+  revived?: boolean;
 }
 
 /** Uma partida do modo Classico. Nao depende de tela: so de semente e jogadas. */
@@ -66,6 +81,8 @@ export class Game {
   trayNumber = 1;
   over = false;
   moves: Move[] = [];
+  /** O reviver vale 1 vez por partida. */
+  revived = false;
   private rng: Rng;
 
   constructor(seed: number) {
@@ -100,6 +117,7 @@ export class Game {
     g.trayNumber = s.trayNumber;
     g.over = s.over;
     g.moves = s.moves.map((m) => ({ ...m }));
+    g.revived = s.revived === true;
     return g;
   }
 
@@ -116,6 +134,7 @@ export class Game {
       trayNumber: this.trayNumber,
       over: this.over,
       moves: this.moves.map((m) => ({ ...m })),
+      revived: this.revived,
     };
   }
 
@@ -163,6 +182,68 @@ export class Game {
     this.over = !this.tray.some((p) => p !== null && fitsAnywhere(this.board, p.shape));
 
     return { placed, lines, cleared, scoreGained, orangesGained, combo: this.combo, emptyBoardBonus, newTray, over: this.over };
+  }
+
+  // ---------- ajudas (so no Classico) ----------
+  // As ajudas mudam o tabuleiro e a bandeja sem ser jogada: ficam guardadas na partida salva (`snapshot`), com o
+  // gerador de onde parou, mas nao entram em `moves`. `replay` ainda nao refaz uma partida que usou ajuda.
+
+  /** Tres pecas de 1 casa cabem em `board`: e o minimo que a bandeja das ajudas consegue garantir. */
+  private static fitsThree(board: Board): boolean {
+    const one = shapeById('um');
+    return trayFitsInSomeOrder(board, [one, one, one]);
+  }
+
+  /** Troca a bandeja pela das ajudas, levando para ela os amigos que estavam na que sai. */
+  private drawHelpTray(): void {
+    const riders = this.tray.flatMap((p) => (p ? p.friends.filter((f): f is number => f !== null) : []));
+    this.tray = fittingTray(this.board, this.rng, riders);
+    this.over = !this.tray.some((p) => p !== null && fitsAnywhere(this.board, p.shape));
+  }
+
+  /** A troca de bandeja pode ser usada: a partida esta em andamento e da para garantir 3 pecas que cabem. */
+  canSwapTray(): boolean {
+    return !this.over && Game.fitsThree(this.board);
+  }
+
+  /**
+   * Ajuda "troca de bandeja": a bandeja inteira (as pecas que sobraram e as vagas ja usadas) da lugar a 3 pecas
+   * novas que cabem. Nao conta como bandeja nova da partida: `trayNumber` e a agenda dos amigos ficam como estavam.
+   * Devolve falso, sem mudar nada, se nao puder ser usada.
+   */
+  swapTray(): boolean {
+    if (!this.canSwapTray()) return false;
+    this.drawHelpTray();
+    return true;
+  }
+
+  /** O tabuleiro depois de limpar as fileiras ou colunas mais cheias, que e o que o reviver faz. */
+  private revivedBoard(): { lines: Lines; board: Board; cleared: ClearedCell[] } {
+    const lines = fullestLines(this.board, REVIVE_LINES);
+    return { lines, ...clearLines(this.board, lines) };
+  }
+
+  /**
+   * O reviver pode ser oferecido: a partida acabou, ele ainda nao foi usado nela e, limpas as mais cheias, da para
+   * garantir 3 pecas que cabem. O jogo confere isto antes de oferecer; se nao puder garantir, nao oferece.
+   */
+  canRevive(): boolean {
+    return this.over && !this.revived && Game.fitsThree(this.revivedBoard().board);
+  }
+
+  /**
+   * Ajuda "reviver", 1 vez por partida: limpa as 2 fileiras ou colunas mais cheias e troca a bandeja por 3 pecas
+   * que cabem; a partida continua. Devolve null, sem mudar nada, se nao puder ser usado.
+   */
+  revive(): HelpResult | null {
+    if (!this.canRevive()) return null;
+    const { lines, board, cleared } = this.revivedBoard();
+    const orangesGained = cleared.filter((c) => c.orange).length;
+    this.board = board;
+    this.oranges += orangesGained;
+    this.revived = true;
+    this.drawHelpTray();
+    return { lines, cleared, orangesGained };
   }
 
   /**

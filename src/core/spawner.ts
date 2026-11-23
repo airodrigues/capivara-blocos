@@ -134,7 +134,8 @@ export function friendForTray(seed: number, trayNumber: number): FriendRide | nu
  * nunca vai para quem carrega laranja, para a moeda nao sumir. Se todas carregarem laranja, o amigo nao vem.
  */
 export function seatFriend(pieces: Piece[], ride: FriendRide): void {
-  const seats = pieces.flatMap((piece) => piece.oranges.flatMap((orange, i) => (orange ? [] : [{ piece, i }])));
+  // quem ja leva outro amigo tambem nao serve (so acontece na bandeja das ajudas, que herda os amigos da anterior)
+  const seats = pieces.flatMap((piece) => piece.oranges.flatMap((orange, i) => (orange || piece.friends[i] !== null ? [] : [{ piece, i }])));
   if (seats.length === 0) return;
   const { piece, i } = seats[Math.min(seats.length - 1, Math.floor(ride.pick * seats.length))];
   piece.friends[i] = ride.friend;
@@ -151,6 +152,17 @@ export function seatFriend(pieces: Piece[], ride: FriendRide): void {
 export function nextTray(board: Board, rng: Rng, trayNumber: number, ride: FriendRide | null = null): Piece[] {
   const pieces = drawTray(board, rng, trayNumber);
   if (ride) seatFriend(pieces, ride);
+  return pieces;
+}
+
+/**
+ * A bandeja das ajudas (troca de bandeja e reviver): 3 pecas que cabem as tres, em alguma ordem, contando as
+ * limpezas no caminho. E a regra das primeiras bandejas da partida, valendo em qualquer altura dela.
+ * `riders` sao os amigos que estavam na bandeja que sai: cada um passa para uma capivara da nova, para nao se perder.
+ */
+export function fittingTray(board: Board, rng: Rng, riders: readonly number[] = []): Piece[] {
+  const pieces = drawTray(board, rng, 1);
+  for (const friend of riders) seatFriend(pieces, { friend, pick: rng() });
   return pieces;
 }
 

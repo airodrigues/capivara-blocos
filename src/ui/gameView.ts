@@ -1,5 +1,5 @@
 import { Container, Graphics, Rectangle, Sprite, Text, type FederatedPointerEvent } from 'pixi.js';
-import { Game, SIZE, TUTORIAL_MOVE, fullLines, occupancy, place, tutorialSnapshot, type GameSnapshot, type Lines, type MoveResult, type Piece } from '../core';
+import { Game, SIZE, TUTORIAL_MOVE, fullLines, occupancy, place, tutorialSnapshot, type ClearedCell, type GameSnapshot, type Lines, type MoveResult, type Piece } from '../core';
 import type { Music } from '../audio/music';
 import type { Sfx } from '../audio/sfx';
 import { FRIEND_CENTERS, FRIEND_TITLES, REPEAT_ORANGES, collectFriend, friendByNumber, parseAlbum, type Friend } from './album';
@@ -8,9 +8,9 @@ import { accessoryFor, parseBando, type Accessory } from './bando';
 import { CapyTile } from './capyTile';
 import { burstPlan, cascadeDelay, clamp, lineWord, shakeAmp, shakeOffset, squashSpring, wobble } from './fxMath';
 import { HAPTIC, buzz } from './haptics';
-import { buyAccessory, earnOranges, ownedBando, parseOwned, parseWallet, toggleOwned, type ShopActions, type ShopState } from './loja';
+import { HELP_PRICES, buyAccessory, earnOranges, missingForHelp, ownedBando, parseOwned, parseWallet, payHelp, toggleOwned, type ShopActions, type ShopState } from './loja';
 import {
-  ALBUM_BUTTON, BOARD_FRAME, CAPTION_POS, CELL, COLORS, DRAG_LIFT, GRID_X, GRID_Y, H, HELP_BUTTON, ORANGE_CENTER, ORANGE_COUNTER, RECORD_POS, SCORE_POS, SETTINGS_BUTTON, SHOP_BUTTON, STEP,
+  ALBUM_BUTTON, BOARD_FRAME, CAPTION_POS, CELL, COLORS, DRAG_LIFT, GRID_X, GRID_Y, H, HELP_BUTTON, ORANGE_CENTER, ORANGE_COUNTER, RECORD_POS, SCORE_POS, SETTINGS_BUTTON, SHOP_BUTTON, STEP, SWAP_BUTTON,
   TRAY, TRAY_CENTERS, TRAY_SCALE, W, cellX, cellY, type Pose,
 } from './layout';
 import { Particles } from './particles';
@@ -62,6 +62,33 @@ const ORANGE_STAGGER_MS = 90;
 const FRIEND_FLY_MS = 820;
 /** Maior lado, em pontos, que uma peca pode ter na bandeja. */
 const TRAY_SLOT = 112;
+/** O primeiro toque na troca de bandeja pede confirmacao; sem o segundo toque neste tempo, o pedido some. */
+const SWAP_CONFIRM_MS = 3000;
+/** De onde parte a cascata do reviver: o meio do tabuleiro, em casas. */
+const BOARD_CENTER = { col: (SIZE - 1) / 2, row: (SIZE - 1) / 2 };
+const LEAF = 0x5e9e3a;
+
+/** A laranjinha dos precos: uma bolinha com a folha. `body` muda quando ela fica sobre fundo laranja. */
+function coin(g: Graphics, x: number, y: number, r: number, body: number = COLORS.orange): void {
+  g.circle(x, y, r).fill(body);
+  g.ellipse(x + r * 0.55, y - r * 0.85, r * 0.45, r * 0.23).fill(LEAF);
+}
+
+/** Duas setas em roda, o desenho da troca de bandeja, com o meio em (x, y). */
+function swapArrows(g: Graphics, x: number, y: number, r: number, color: number): void {
+  for (const start of [-2.75, -2.75 + Math.PI]) {
+    const end = start + 2.2;
+    g.moveTo(x + Math.cos(start) * r, y + Math.sin(start) * r).arc(x, y, r, start, end).stroke({ width: 2.4, color, cap: 'round' });
+    // a ponta da seta, virada para onde o arco anda
+    const px = x + Math.cos(end) * r;
+    const py = y + Math.sin(end) * r;
+    const tx = -Math.sin(end);
+    const ty = Math.cos(end);
+    const nx = Math.cos(end);
+    const ny = Math.sin(end);
+    g.poly([px + tx * 4.6, py + ty * 4.6, px + nx * 3.6 - tx * 1.2, py + ny * 3.6 - ty * 1.2, px - nx * 3.6 - tx * 1.2, py - ny * 3.6 - ty * 1.2]).fill(color);
+  }
+}
 
 function label(text: string, size: number, color: number, weight: '400' | '600' | '700' = '600'): Text {
   const t = new Text({ text, style: { fontFamily: FONT, fontSize: size, fill: color, fontWeight: weight } });
@@ -251,6 +278,15 @@ export class GameView {
   /** A carteira de laranjinhas, que passa de uma partida para a outra. Fica guardada no aparelho. */
   private wallet = parseWallet(storageGet(WALLET_KEY));
   private shopButton = new Container();
+  private orangePill = new Graphics();
+  /** Ajuda "troca de bandeja": a pilula embaixo da bandeja. */
+  private swapButton = new Container();
+  private swapBack = new Graphics();
+  private swapArt = new Graphics();
+  private swapLabel = label('Trocar', 15, COLORS.ink, '700');
+  private swapPrice = label('', 14, COLORS.ink, '700');
+  /** O primeiro toque na troca pede confirmacao ate este instante do relogio; zero quando nao ha pedido. */
+  private swapArmedUntil = 0;
   /** Os amigos que o jogador ja coletou, na ordem da coleta. Fica guardado no aparelho. */
   private album: Friend[] = parseAlbum(storageGet(ALBUM_KEY));
   private albumButton = new Container();
@@ -305,7 +341,11 @@ export class GameView {
     stage.on('pointermove', (e) => this.onMove(e));
     stage.on('pointerup', () => this.onUp());
     stage.on('pointerupoutside', () => this.onUp());
-    stage.on('pointerdown', () => this.wake());
+    stage.on('pointerdown', (e: FederatedPointerEvent) => {
+      this.wake();
+      // tocar em qualquer outro lugar desiste da troca de bandeja que esperava confirmacao
+      if (e.target !== this.swapButton) this.disarmSwap();
+    });
 
     this.syncBoard();
     this.fillTray(false);
@@ -372,10 +412,10 @@ export class GameView {
     this.comboText.position.set(SCORE_POS.x, RECORD_POS.y + 28);
     this.comboText.alpha = 0;
 
-    const pill = new Graphics();
+    const pill = this.orangePill;
     pill.roundRect(ORANGE_COUNTER.x, ORANGE_COUNTER.y, ORANGE_COUNTER.w, ORANGE_COUNTER.h, 16).fill(COLORS.white);
     pill.circle(ORANGE_COUNTER.x + 18, ORANGE_COUNTER.y + 16, 9).fill(COLORS.orange);
-    pill.ellipse(ORANGE_COUNTER.x + 23, ORANGE_COUNTER.y + 8, 4, 2).fill(0x5e9e3a);
+    pill.ellipse(ORANGE_COUNTER.x + 23, ORANGE_COUNTER.y + 8, 4, 2).fill(LEAF);
     pill.eventMode = 'none';
     this.orangeText.position.set(ORANGE_COUNTER.x + 50, ORANGE_COUNTER.y + 16);
 
@@ -438,7 +478,18 @@ export class GameView {
     shop.on('pointertap', () => this.showShop());
     shop.visible = storageGet(SHOP_OPEN_KEY) === '1';
 
-    this.root.addChild(this.scoreText, this.recordText, this.comboText, pill, this.orangeText, settings, settingsIcon, help, helpIcon, album, shop);
+    // ajuda "troca de bandeja": uma pilula embaixo da bandeja, com o preco em laranjinhas. Aparece junto com a loja
+    const swap = this.swapButton;
+    swap.position.set(SWAP_BUTTON.x + SWAP_BUTTON.w / 2, SWAP_BUTTON.y + SWAP_BUTTON.h / 2);
+    this.swapLabel.anchor.set(0, 0.5);
+    this.swapPrice.anchor.set(0, 0.5);
+    swap.addChild(this.swapBack, this.swapArt, this.swapLabel, this.swapPrice);
+    swap.eventMode = 'static';
+    swap.cursor = 'pointer';
+    swap.hitArea = new Rectangle(-SWAP_BUTTON.w / 2 - 4, -SWAP_BUTTON.h / 2 - 4, SWAP_BUTTON.w + 8, SWAP_BUTTON.h + 8);
+    swap.on('pointertap', () => this.tapSwap());
+
+    this.root.addChild(this.scoreText, this.recordText, this.comboText, pill, this.orangeText, settings, settingsIcon, help, helpIcon, album, shop, swap);
   }
 
   private buildHints(): void {
@@ -559,6 +610,7 @@ export class GameView {
     // a carteira passa de mil: a letra diminui para o numero nao encostar na laranja do contador
     this.orangeText.style.fontSize = oranges.length <= 4 ? 16 : oranges.length === 5 ? 14 : 12;
     this.recordText.text = `Recorde ${fmt(Math.max(this.record, this.game.score))}`;
+    this.refreshSwap();
   }
 
   private save(): void {
@@ -583,6 +635,7 @@ export class GameView {
     const view = this.trayViews[index];
     if (!view || this.drag || this.game.over) return;
     this.wake();
+    this.disarmSwap();
     this.drag = { index, view, col: -1, row: -1, valid: false, fingerY: H, lines: { rows: [], cols: [] }, movedX: 0, lastX: null };
     this.sound('pegar');
     this.buzz(HAPTIC.pick);
@@ -818,45 +871,8 @@ export class GameView {
 
     // --- eliminar: a fileira acende, as capivaras incham e saltam da agua em cascata a partir da peca ---
     if (lineCount > 0) {
-      const plan = burstPlan(result.cleared.length, lineCount);
       this.scoreHoldUntil = this.time + CLEAR_DELAY_MS;
-      // as laranjinhas ja valem aqui, na hora da jogada: a animacao so mostra
-      this.earn(result.orangesGained);
-      this.orangesFlying += result.orangesGained;
-      this.lightBands(result.lines, lineCount);
-      let flying = 0;
-      let friendsOut = 0;
-      // as laranjinhas saem na ordem da cascata, uma depois da outra, para o som de cada uma nao cair em cima do da outra
-      const ordered = result.cleared
-        .map((cell) => ({ cell, delay: CLEAR_DELAY_MS + cascadeDelay(cell.col - origin.col, cell.row - origin.row) }))
-        .sort((a, b) => a.delay - b.delay);
-      for (const { cell, delay } of ordered) {
-        const tile = new CapyTile(this.tex, false);
-        const friend = friendByNumber(cell.friend);
-        tile.setLook(cell.tone, cell.orange, accessoryFor(this.bando, cell.visual), friend);
-        tile.setPose('relax');
-        tile.position.set(cellX(cell.col), cellY(cell.row));
-        this.leavingLayer.addChild(tile);
-        this.leaving.push({ tile, end: this.time + delay + POP_MS });
-        if (placedAt.has(cell.row * SIZE + cell.col)) this.dropIn(tile, from);
-        this.popOut(tile, delay, cell.col < origin.col ? -1 : 1);
-        this.later(delay, () => this.burst(cellX(cell.col) + CELL / 2, cellY(cell.row) + CELL / 2, plan.drops, plan.sparks, cell.col, cell.row));
-        if (cell.orange) this.flyOrange(cellX(cell.col) + ORANGE_CENTER.x, cellY(cell.row) + ORANGE_CENTER.y - POP_JUMP / 2, delay + 120 + ORANGE_STAGGER_MS * flying++);
-        // a capivara que sai com um amigo na cabeca: e a coleta
-        if (friend && this.collect(friend, cell, tile, delay, delay + 120 + ORANGE_STAGGER_MS * flying, friendsOut++)) flying++;
-      }
-      // a onda da limpeza balanca quem ficou, mais forte perto da peca e com varias fileiras
-      for (let r = 0; r < SIZE; r++) {
-        for (let c = 0; c < SIZE; c++) {
-          const tile = this.tiles[r][c];
-          if (!tile.visible) continue;
-          const dc = c - origin.col;
-          const dr = r - origin.row;
-          const dist = Math.hypot(dc, dr) || 1;
-          const amp = Math.max(0.9, 3.6 - 0.35 * dist) * (1 + 0.25 * (lineCount - 1));
-          this.nudge(tile, dc / dist, dr / dist, amp, CLEAR_DELAY_MS + cascadeDelay(dc, dr));
-        }
-      }
+      this.popCleared(result.cleared, result.lines, result.orangesGained, origin, { at: placedAt, from });
 
       // fileira limpa: o arpejo sobe com o combo, a agua respinga e as capivaras relaxam
       this.audio?.sfx.clear(result.combo, CLEAR_DELAY_MS / 1000);
@@ -898,6 +914,56 @@ export class GameView {
         this.sound(this.isRecord() ? 'recorde' : 'fim_partida');
         this.showGameOver();
       });
+    }
+  }
+
+  /**
+   * As capivaras que sairam do tabuleiro (numa jogada ou numa ajuda): as fileiras acendem, elas incham e saltam da
+   * agua em cascata a partir de `origin` (em casas), e as laranjinhas e os amigos que levavam sao coletados.
+   * `dropped` sao as capivaras da peca que acabou de encaixar: essas ainda caem do dedo antes de saltar.
+   */
+  private popCleared(
+    cleared: ClearedCell[], lines: Lines, orangesGained: number, origin: { col: number; row: number },
+    dropped: { at: Set<number>; from: { x: number; y: number } } | null = null,
+  ): void {
+    const lineCount = lines.rows.length + lines.cols.length;
+    const plan = burstPlan(cleared.length, lineCount);
+    // as laranjinhas ja valem aqui, na hora da jogada: a animacao so mostra
+    this.earn(orangesGained);
+    this.orangesFlying += orangesGained;
+    this.lightBands(lines, lineCount);
+    let flying = 0;
+    let friendsOut = 0;
+    // as laranjinhas saem na ordem da cascata, uma depois da outra, para o som de cada uma nao cair em cima do da outra
+    const ordered = cleared
+      .map((cell) => ({ cell, delay: CLEAR_DELAY_MS + cascadeDelay(cell.col - origin.col, cell.row - origin.row) }))
+      .sort((a, b) => a.delay - b.delay);
+    for (const { cell, delay } of ordered) {
+      const tile = new CapyTile(this.tex, false);
+      const friend = friendByNumber(cell.friend);
+      tile.setLook(cell.tone, cell.orange, accessoryFor(this.bando, cell.visual), friend);
+      tile.setPose('relax');
+      tile.position.set(cellX(cell.col), cellY(cell.row));
+      this.leavingLayer.addChild(tile);
+      this.leaving.push({ tile, end: this.time + delay + POP_MS });
+      if (dropped?.at.has(cell.row * SIZE + cell.col)) this.dropIn(tile, dropped.from);
+      this.popOut(tile, delay, cell.col < origin.col ? -1 : 1);
+      this.later(delay, () => this.burst(cellX(cell.col) + CELL / 2, cellY(cell.row) + CELL / 2, plan.drops, plan.sparks, cell.col, cell.row));
+      if (cell.orange) this.flyOrange(cellX(cell.col) + ORANGE_CENTER.x, cellY(cell.row) + ORANGE_CENTER.y - POP_JUMP / 2, delay + 120 + ORANGE_STAGGER_MS * flying++);
+      // a capivara que sai com um amigo na cabeca: e a coleta
+      if (friend && this.collect(friend, cell, tile, delay, delay + 120 + ORANGE_STAGGER_MS * flying, friendsOut++)) flying++;
+    }
+    // a onda da limpeza balanca quem ficou, mais forte perto da origem e com varias fileiras
+    for (let r = 0; r < SIZE; r++) {
+      for (let c = 0; c < SIZE; c++) {
+        const tile = this.tiles[r][c];
+        if (!tile.visible) continue;
+        const dc = c - origin.col;
+        const dr = r - origin.row;
+        const dist = Math.hypot(dc, dr) || 1;
+        const amp = Math.max(0.9, 3.6 - 0.35 * dist) * (1 + 0.25 * (lineCount - 1));
+        this.nudge(tile, dc / dist, dr / dist, amp, CLEAR_DELAY_MS + cascadeDelay(dc, dr));
+      }
     }
   }
 
@@ -1176,6 +1242,148 @@ export class GameView {
     if (this.shopButton.visible) return;
     this.shopButton.visible = true;
     this.tweens.add(320, (p) => this.shopButton.scale.set(ease.backOut(p)), { delay: 120 });
+    // as ajudas chegam junto com a loja
+    this.refreshSwap();
+  }
+
+  // ---------- ajudas pagas com laranjinhas ----------
+
+  /** Grava a carteira depois de um gasto. */
+  private setWallet(wallet: number): void {
+    this.wallet = wallet;
+    storageSet(WALLET_KEY, String(wallet));
+  }
+
+  /** Gasta laranjinhas numa ajuda: o desconto aparece embaixo do contador. */
+  private spend(wallet: number, price: number): void {
+    this.setWallet(wallet);
+    this.popup(`−${fmt(price)}`, ORANGE_COUNTER.x + ORANGE_COUNTER.w / 2, ORANGE_COUNTER.y + ORANGE_COUNTER.h + 46, 17, COLORS.ink, 1000);
+    this.tweens.add(180, (p) => this.orangeText.scale.set(1 + 0.35 * Math.sin(Math.PI * p)));
+  }
+
+  /** Sem laranjinhas para a ajuda: toca o som de recusa e o contador balanca. */
+  private refuse(): void {
+    this.sound('invalido');
+    this.tweens.add(380, (p) => {
+      const dx = 5 * Math.sin(p * Math.PI * 6) * (1 - p);
+      this.orangePill.x = dx;
+      this.orangeText.x = ORANGE_COUNTER.x + 50 + dx;
+    });
+  }
+
+  /** A troca de bandeja pode ser usada agora: partida em andamento, fora da jogada guiada, sem painel e sem peca na mao. */
+  private get swapReady(): boolean {
+    return this.overlay.children.length === 0 && !this.drag && this.tutorial === null && this.game.canSwapTray();
+  }
+
+  /**
+   * Redesenha a pilula da troca: o preco; "faltam N", apagada, quando a carteira nao cobre; laranja com "Trocar?"
+   * enquanto espera a confirmacao. Ela aparece junto com a loja (depois da primeira partida) e some na jogada guiada.
+   */
+  private refreshSwap(): void {
+    const button = this.swapButton;
+    button.visible = this.shopButton.visible && this.tutorial === null;
+    if (!button.visible) return;
+    const missing = missingForHelp(this.wallet, 'troca');
+    const armed = this.swapArmedUntil > 0 && missing === 0;
+    const ink = armed ? COLORS.white : COLORS.ink;
+    const { w, h } = SWAP_BUTTON;
+    this.swapLabel.text = armed ? 'Trocar?' : 'Trocar';
+    this.swapLabel.style.fill = ink;
+    this.swapPrice.text = missing > 0 ? `faltam ${fmt(missing)}` : fmt(HELP_PRICES.troca);
+    this.swapPrice.style.fill = ink;
+    // setas, nome, laranjinha e preco, centrados na pilula
+    const total = 20 + 7 + this.swapLabel.width + 14 + 14 + 5 + this.swapPrice.width;
+    let x = -total / 2;
+    this.swapBack.clear().roundRect(-w / 2, -h / 2, w, h, h / 2).fill(armed ? COLORS.orange : COLORS.white);
+    this.swapArt.clear();
+    swapArrows(this.swapArt, x + 10, 0, 6.5, ink);
+    x += 27;
+    this.swapLabel.position.set(x, 0);
+    x += this.swapLabel.width + 14;
+    coin(this.swapArt, x + 7, 1, 7, armed ? COLORS.white : COLORS.orange);
+    x += 19;
+    this.swapPrice.position.set(x, 0);
+    button.alpha = missing > 0 ? 0.55 : 1;
+  }
+
+  /** Desiste da troca de bandeja que esperava o segundo toque. */
+  private disarmSwap(): void {
+    if (this.swapArmedUntil === 0) return;
+    this.swapArmedUntil = 0;
+    this.refreshSwap();
+  }
+
+  /** Toque na pilula da troca: sem saldo so avisa; com saldo, o primeiro toque pede confirmacao e o segundo troca. */
+  private tapSwap(): void {
+    if (!this.swapReady) return;
+    const missing = missingForHelp(this.wallet, 'troca');
+    if (missing > 0) {
+      this.refuse();
+      this.popup(`Faltam ${fmt(missing)}`, this.swapButton.x, SWAP_BUTTON.y - 12, 16, COLORS.ink);
+      return;
+    }
+    if (this.swapArmedUntil === 0) {
+      this.swapArmedUntil = this.time + SWAP_CONFIRM_MS;
+      this.sound('botao');
+      this.refreshSwap();
+      this.tweens.add(200, (p) => this.swapButton.scale.set(1 + 0.08 * Math.sin(Math.PI * p)));
+      return;
+    }
+    this.swapArmedUntil = 0;
+    const pay = payHelp(this.wallet, 'troca');
+    if (!pay.paid || !this.game.swapTray()) {
+      this.refreshSwap();
+      return;
+    }
+    this.spend(pay.wallet, HELP_PRICES.troca);
+    // as pecas antigas afundam na agua da bandeja e as novas sobem no lugar
+    this.trayViews.forEach((view, i) => {
+      if (!view) return;
+      this.trayViews[i] = null;
+      const s0 = view.scale.x;
+      this.tweens.add(140, (p) => view.scale.set(s0 * (1 - ease.in(p))), { alive: () => !view.destroyed, done: () => view.destroy({ children: true }) });
+    });
+    for (const [x, y] of TRAY_CENTERS) this.splash(x, y + 8, 6);
+    this.sound('respingo');
+    this.buzz(HAPTIC.place);
+    this.fillTray(true);
+    this.save();
+    this.refreshHud();
+  }
+
+  /**
+   * Toque no "Reviver" do painel de fim de partida. Sem saldo, so balanca; com saldo, as 2 fileiras ou colunas mais
+   * cheias saem do tabuleiro, a bandeja vem com 3 pecas que cabem e a partida continua.
+   */
+  private tapRevive(button: Container): void {
+    const pay = payHelp(this.wallet, 'reviver');
+    if (!pay.paid) {
+      this.refuse();
+      const x0 = button.x;
+      this.tweens.add(380, (p) => (button.x = x0 + 5 * Math.sin(p * Math.PI * 6) * (1 - p)), { alive: () => !button.destroyed });
+      return;
+    }
+    const result = this.game.revive();
+    if (!result) return;
+    this.closeOverlay();
+    this.wake();
+    this.spend(pay.wallet, HELP_PRICES.reviver);
+    this.syncBoard();
+    this.popCleared(result.cleared, result.lines, result.orangesGained, BOARD_CENTER);
+    this.audio?.sfx.clear(1, CLEAR_DELAY_MS / 1000);
+    this.sound('respingo', CLEAR_DELAY_MS);
+    this.sound('capi_suspiro', CLEAR_DELAY_MS);
+    this.later(CLEAR_DELAY_MS, () => {
+      this.buzz(HAPTIC.clear(2));
+      this.shake = { start: this.time, duration: 420, amp: shakeAmp(2) };
+      this.tweens.add(300, (p) => (this.flash.alpha = 0.38 * (1 - ease.out(p))));
+      this.bigWord('De volta!');
+    });
+    this.scared = occupancy(this.game.board) > SCARED_OCCUPANCY;
+    this.fillTray(true);
+    this.save();
+    this.refreshHud();
   }
 
   /** Uma laranja voa ate o contador; `amount` e quantas laranjinhas ela vale (o amigo repetido vale varias de uma vez). */
@@ -1234,39 +1442,85 @@ export class GameView {
     // a primeira partida acabou: o album e a loja passam a aparecer
     this.unlockAlbum();
     this.unlockShop();
+    // o reviver so e oferecido quando o jogo consegue garantir as 3 pecas que cabem, 1 vez por partida
+    const offer = this.game.canRevive();
+    const missing = missingForHelp(this.wallet, 'reviver');
+    // com o reviver o painel cresce para cima: "Jogar de novo" fica sempre no mesmo lugar
+    const up = offer ? 76 : 0;
     const dim = new Graphics();
     dim.rect(0, 0, W, H).fill({ color: 0x1d2a30, alpha: 0.6 });
     dim.eventMode = 'static';
     const panel = new Graphics();
-    panel.roundRect(45, 278, 300, 262, 24).fill(COLORS.white);
+    panel.roundRect(45, 278 - up, 300, 262 + up, 24).fill(COLORS.white);
     panel.eventMode = 'none';
     const title = label('Fim do banho', 24, COLORS.ink, '700');
-    title.position.set(195, 320);
+    title.position.set(195, 320 - up);
     const score = label(fmt(this.game.score), 44, COLORS.ink, '700');
-    score.position.set(195, 373);
+    score.position.set(195, 373 - up);
     const best = label(this.isRecord() ? 'Novo recorde!' : `Recorde ${fmt(this.record)}`, 15, COLORS.inkSoft);
-    best.position.set(195, 411);
+    best.position.set(195, 411 - up);
     // as laranjinhas desta partida, que ja estao na carteira
     const earned = label(`+${fmt(this.game.oranges)} nesta partida`, 15, COLORS.ink, '700');
-    earned.position.set(195 + 11, 439);
+    earned.position.set(195 + 11, 439 - up);
     const earnedIcon = new Graphics();
-    const ix = earned.x - earned.width / 2 - 13;
-    earnedIcon.circle(ix, 439, 7).fill(COLORS.orange);
-    earnedIcon.ellipse(ix + 4, 433, 3.2, 1.6).fill(0x5e9e3a);
+    coin(earnedIcon, earned.x - earned.width / 2 - 13, 439 - up, 7);
     earnedIcon.eventMode = 'none';
+    // com o reviver ao alcance da carteira ele e o botao cheio, e "Jogar de novo" fica so com o contorno
+    const primaryRevive = offer && missing === 0;
     const button = new Graphics();
-    button.roundRect(95, 468, 200, 48, 24).fill(COLORS.orange);
+    button.roundRect(95, 468, 200, 48, 24).fill(primaryRevive ? COLORS.white : COLORS.orange);
+    if (primaryRevive) button.stroke({ width: 2, color: COLORS.inkSoft });
     button.eventMode = 'static';
     button.cursor = 'pointer';
     button.on('pointertap', () => {
       this.sound('botao');
       this.newGame();
     });
-    const buttonText = label('Jogar de novo', 18, COLORS.white, '700');
+    const buttonText = label('Jogar de novo', 18, primaryRevive ? COLORS.ink : COLORS.white, '700');
     buttonText.position.set(195, 492);
     this.overlay.addChild(dim, panel, title, score, best, earned, earnedIcon, button, buttonText);
+    if (offer) this.overlay.addChild(this.reviveButton(missing), this.reviveNote());
     this.overlay.alpha = 0;
     this.tweens.add(220, (p) => (this.overlay.alpha = p));
+  }
+
+  /**
+   * O botao "Reviver" do painel de fim de partida, com o preco em laranjinhas. Com a carteira curta ele fica
+   * apagado e diz quanto falta.
+   */
+  private reviveButton(missing: number): Container {
+    const button = new Container();
+    button.position.set(195, 414);
+    const can = missing === 0;
+    const ink = can ? COLORS.white : COLORS.ink;
+    const back = new Graphics();
+    back.roundRect(-100, -24, 200, 48, 24).fill(can ? COLORS.orange : COLORS.white);
+    if (!can) back.stroke({ width: 2, color: COLORS.inkSoft });
+    const name = label('Reviver', 18, ink, '700');
+    name.anchor.set(0, 0.5);
+    const price = label(can ? fmt(HELP_PRICES.reviver) : `faltam ${fmt(missing)}`, 15, ink, '700');
+    price.anchor.set(0, 0.5);
+    let x = -(name.width + 14 + 16 + 5 + price.width) / 2;
+    name.position.set(x, 0);
+    x += name.width + 14;
+    const art = new Graphics();
+    coin(art, x + 8, 1, 8, can ? COLORS.white : COLORS.orange);
+    x += 21;
+    price.position.set(x, 0);
+    button.addChild(back, name, art, price);
+    button.alpha = can ? 1 : 0.6;
+    button.eventMode = 'static';
+    button.cursor = 'pointer';
+    button.hitArea = new Rectangle(-100, -24, 200, 48);
+    button.on('pointertap', () => this.tapRevive(button));
+    return button;
+  }
+
+  /** A linha que diz o que o reviver faz, embaixo do botao dele. */
+  private reviveNote(): Text {
+    const note = label('Limpa 2 linhas e troca as peças', 12, COLORS.inkSoft);
+    note.position.set(195, 450);
+    return note;
   }
 
   /** A partida bateu o recorde (vale tambem a primeira partida com pontos). */
@@ -1440,6 +1694,7 @@ export class GameView {
     this.generation += 1;
     this.scoreHoldUntil = 0;
     this.orangesFlying = 0;
+    this.swapArmedUntil = 0;
     this.excited.length = 0;
     for (const { tile } of this.leaving) tile.destroy({ children: true });
     this.leaving.length = 0;
@@ -1509,6 +1764,7 @@ export class GameView {
     }
 
     this.animateHints(ms);
+    if (this.swapArmedUntil > 0 && this.time >= this.swapArmedUntil) this.disarmSwap();
 
     for (const row of this.tiles) for (const tile of row) if (tile.visible) tile.animate(this.time);
     for (const view of this.trayViews) if (view && !view.destroyed) for (const tile of view.tiles) tile.animate(this.time);

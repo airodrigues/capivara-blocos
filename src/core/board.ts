@@ -81,6 +81,20 @@ export function clearLines(board: Board, lines: Lines): { board: Board; cleared:
   return { board: next, cleared };
 }
 
+/**
+ * As `count` fileiras ou colunas mais cheias do tabuleiro (as que o reviver limpa). No empate vem a fileira antes
+ * da coluna e, entre iguais, a de menor numero. Linha vazia nao entra: limpar ela nao muda nada.
+ */
+export function fullestLines(board: Board, count: number): Lines {
+  const all: { row: boolean; index: number; filled: number }[] = [];
+  for (let r = 0; r < SIZE; r++) all.push({ row: true, index: r, filled: board[r].filter((c) => c !== null).length });
+  for (let c = 0; c < SIZE; c++) all.push({ row: false, index: c, filled: board.filter((row) => row[c] !== null).length });
+  // a ordenacao e estavel: entre iguais fica a ordem em que entraram (fileiras, depois colunas, de 0 a 7)
+  const chosen = all.filter((line) => line.filled > 0).sort((a, b) => b.filled - a.filled).slice(0, Math.max(0, count));
+  const pick = (row: boolean) => chosen.filter((line) => line.row === row).map((line) => line.index).sort((a, b) => a - b);
+  return { rows: pick(true), cols: pick(false) };
+}
+
 export function fitsAnywhere(board: Board, shape: Shape): boolean {
   for (let r = 0; r <= SIZE - shape.height; r++) {
     for (let c = 0; c <= SIZE - shape.width; c++) {

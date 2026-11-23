@@ -26,6 +26,8 @@ export const HELP_BUTTON = { x: 52, y: 56, w: 32, h: 32 };
 export const ALBUM_BUTTON = { x: 92, y: 56, w: 32, h: 32 };
 /** Botao da loja ("Meu bando"); so aparece depois da primeira partida. */
 export const SHOP_BUTTON = { x: 132, y: 56, w: 32, h: 32 };
+/** Botao da ajuda "troca de bandeja": uma pilula na faixa embaixo da bandeja; so aparece depois da primeira partida. */
+export const SWAP_BUTTON = { x: 105, y: 797, w: 180, h: 38 };
 export const CAPTION_POS = { x: 195, y: 208 };
 
 /** Topo da cabeca da capivara, em fracao da celula (de arte/capivara/capivara_medidas.json). Apoio dos acessorios. */

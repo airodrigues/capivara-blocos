@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import { ACCESSORIES, DEFAULT_BANDO } from '../../src/ui/bando';
 import {
   ACCESSORY_PRICES, ACCESSORY_TITLES, FREE_ACCESSORIES, PRICE_COMMON, PRICE_RARE,
-  buyAccessory, earnOranges, missingOranges, ownedBando, parseOwned, parseWallet, toggleOwned,
+  HELP_PRICES, buyAccessory, earnOranges, missingForHelp, missingOranges, ownedBando, parseOwned, parseWallet, payHelp, toggleOwned,
 } from '../../src/ui/loja';
 
 describe('loja', () => {
@@ -106,5 +106,39 @@ describe('loja', () => {
     expect(toggleOwned(['chapeu', 'gorro'], owned, 'gorro')).toEqual(['chapeu']);
     expect(toggleOwned(['chapeu'], owned, 'coroa')).toEqual(['chapeu']);
     expect(toggleOwned(['chapeu', 'patinho', 'flor'], owned, 'gorro')).toEqual(['chapeu', 'patinho', 'flor']);
+  });
+});
+
+describe('ajudas pagas com laranjinhas', () => {
+  test('os precos sao os do plano', () => {
+    expect(HELP_PRICES).toEqual({ troca: 30, reviver: 60 });
+  });
+
+  test('faltam diz quanto falta na carteira; zero quando ja da', () => {
+    expect(missingForHelp(0, 'troca')).toBe(30);
+    expect(missingForHelp(18, 'troca')).toBe(12);
+    expect(missingForHelp(30, 'troca')).toBe(0);
+    expect(missingForHelp(59, 'reviver')).toBe(1);
+    expect(missingForHelp(500, 'reviver')).toBe(0);
+  });
+
+  test('pagar desconta o preco; sem saldo nada muda e a carteira nunca fica negativa', () => {
+    expect(payHelp(100, 'troca')).toEqual({ paid: true, wallet: 70 });
+    expect(payHelp(30, 'troca')).toEqual({ paid: true, wallet: 0 });
+    expect(payHelp(29, 'troca')).toEqual({ paid: false, wallet: 29 });
+    expect(payHelp(60, 'reviver')).toEqual({ paid: true, wallet: 0 });
+    expect(payHelp(59, 'reviver')).toEqual({ paid: false, wallet: 59 });
+    expect(payHelp(0, 'reviver')).toEqual({ paid: false, wallet: 0 });
+  });
+
+  test('uma carteira paga trocas ate nao dar mais', () => {
+    let wallet = 100;
+    let used = 0;
+    for (let i = 0; i < 10; i++) {
+      const pay = payHelp(wallet, 'troca');
+      wallet = pay.wallet;
+      if (pay.paid) used++;
+    }
+    expect([used, wallet]).toEqual([3, 10]);
   });
 });
