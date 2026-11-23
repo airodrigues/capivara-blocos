@@ -108,12 +108,12 @@ export function toggleOwned(bando: readonly Accessory[], owned: readonly Accesso
 
 /**
  * As ajudas dentro da partida, o segundo uso da carteira (plano, "Ajudas (so no Classico)"). A regra de cada uma
- * esta no nucleo (`Game.swapTray`, `Game.revive`); aqui fica quanto custa.
+ * esta no nucleo (`Game.swapTray`, `Game.shower`, `Game.revive`); aqui fica quanto custa.
  */
-export type Help = 'troca' | 'reviver';
+export type Help = 'troca' | 'chuveirada' | 'reviver';
 
-/** Precos do plano: troca de bandeja 30, reviver 60. */
-export const HELP_PRICES: Record<Help, number> = { troca: 30, reviver: 60 };
+/** Precos do plano: troca de bandeja 30, chuveirada 40, reviver 60. */
+export const HELP_PRICES: Record<Help, number> = { troca: 30, chuveirada: 40, reviver: 60 };
 
 /** Quantas laranjinhas faltam na carteira para usar a ajuda; zero quando ja da. */
 export function missingForHelp(wallet: number, help: Help): number {

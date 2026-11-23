@@ -1,5 +1,5 @@
 import { Container, Graphics, Rectangle, Sprite, Text, type FederatedPointerEvent } from 'pixi.js';
-import { Game, SIZE, TUTORIAL_MOVE, fullLines, occupancy, place, tutorialSnapshot, type ClearedCell, type GameSnapshot, type Lines, type MoveResult, type Piece } from '../core';
+import { Game, SIZE, TUTORIAL_MOVE, fullLines, occupancy, place, showerArea, tutorialSnapshot, type Area, type ClearedCell, type GameSnapshot, type Lines, type MoveResult, type Piece } from '../core';
 import type { Music } from '../audio/music';
 import type { Sfx } from '../audio/sfx';
 import { FRIEND_CENTERS, FRIEND_TITLES, REPEAT_ORANGES, collectFriend, friendByNumber, parseAlbum, type Friend } from './album';
@@ -10,7 +10,7 @@ import { burstPlan, cascadeDelay, clamp, lineWord, shakeAmp, shakeOffset, squash
 import { HAPTIC, buzz } from './haptics';
 import { HELP_PRICES, buyAccessory, earnOranges, missingForHelp, ownedBando, parseOwned, parseWallet, payHelp, toggleOwned, type ShopActions, type ShopState } from './loja';
 import {
-  ALBUM_BUTTON, BOARD_FRAME, CAPTION_POS, CELL, COLORS, DRAG_LIFT, GRID_X, GRID_Y, H, HELP_BUTTON, ORANGE_CENTER, ORANGE_COUNTER, RECORD_POS, SCORE_POS, SETTINGS_BUTTON, SHOP_BUTTON, STEP, SWAP_BUTTON,
+  ALBUM_BUTTON, BOARD_FRAME, CAPTION_POS, CELL, COLORS, DRAG_LIFT, GRID_X, GRID_Y, H, HELP_BUTTON, ORANGE_CENTER, ORANGE_COUNTER, RECORD_POS, SCORE_POS, SETTINGS_BUTTON, SHOP_BUTTON, SHOWER_BUTTON, STEP, SWAP_BUTTON,
   TRAY, TRAY_CENTERS, TRAY_SCALE, W, cellX, cellY, type Pose,
 } from './layout';
 import { Particles } from './particles';
@@ -33,6 +33,8 @@ const OWNED_KEY = 'capivara-blocos.acessorios';
 const SHOP_OPEN_KEY = 'capivara-blocos.loja-liberada';
 const CAPTION_DRAG = 'Arraste a peça até completar a linha';
 const CAPTION_RULE = 'Linha ou coluna cheia some.\nO resto fica onde está.';
+/** A legenda da mira da chuveirada, enquanto o jogador escolhe a area. */
+const CAPTION_SHOWER = 'Toque onde quer a chuveirada';
 const SLEEP_AFTER_MS = 20000;
 const SCARED_OCCUPANCY = 0.75;
 /** Tempo que a peca solta leva do dedo ate a agua; o som de encaixar e o respingo entram no fim dele. */
@@ -88,6 +90,21 @@ function swapArrows(g: Graphics, x: number, y: number, r: number, color: number)
     const ny = Math.sin(end);
     g.poly([px + tx * 4.6, py + ty * 4.6, px + nx * 3.6 - tx * 1.2, py + ny * 3.6 - ty * 1.2, px - nx * 3.6 - tx * 1.2, py - ny * 3.6 - ty * 1.2]).fill(color);
   }
+}
+
+/** Um chuveiro com tres fios de agua, o desenho da chuveirada, com o meio em (x, y). */
+function showerHead(g: Graphics, x: number, y: number, color: number): void {
+  g.rect(x - 1.3, y - 10, 2.6, 3.5).fill(color);
+  g.moveTo(x - 7.5, y - 0.5).arc(x, y - 0.5, 7.5, Math.PI, 0).closePath().fill(color);
+  for (const dx of [-4.6, 0, 4.6]) g.moveTo(x + dx, y + 3).lineTo(x + dx * 1.3, y + 8).stroke({ width: 2.2, color, cap: 'round' });
+}
+
+/** As partes de uma pilula de ajuda (ver `paintPill`). */
+interface HelpPill {
+  back: Graphics;
+  art: Graphics;
+  name: Text;
+  price: Text;
 }
 
 function label(text: string, size: number, color: number, weight: '400' | '600' | '700' = '600'): Text {
@@ -287,6 +304,18 @@ export class GameView {
   private swapPrice = label('', 14, COLORS.ink, '700');
   /** O primeiro toque na troca pede confirmacao ate este instante do relogio; zero quando nao ha pedido. */
   private swapArmedUntil = 0;
+  /** Ajuda "chuveirada": a pilula ao lado da troca. */
+  private showerButton = new Container();
+  private showerBack = new Graphics();
+  private showerArt = new Graphics();
+  private showerLabel = label('Chuveirada', 15, COLORS.ink, '700');
+  private showerPrice = label('', 14, COLORS.ink, '700');
+  /** A mira da chuveirada esta ligada: o proximo toque no banho escolhe a area. */
+  private aiming = false;
+  /** A area sob o dedo (ou o ponteiro) com a mira ligada, e se ha capivara nela; null fora do banho. */
+  private aim: { area: Area; wet: boolean } | null = null;
+  /** O dedo que escolhe a area da chuveirada esta encostado no banho. */
+  private aimDown = false;
   /** Os amigos que o jogador ja coletou, na ordem da coleta. Fica guardado no aparelho. */
   private album: Friend[] = parseAlbum(storageGet(ALBUM_KEY));
   private albumButton = new Container();
@@ -339,12 +368,14 @@ export class GameView {
 
     stage.eventMode = 'static';
     stage.on('pointermove', (e) => this.onMove(e));
-    stage.on('pointerup', () => this.onUp());
-    stage.on('pointerupoutside', () => this.onUp());
+    stage.on('pointerup', (e: FederatedPointerEvent) => this.onUp(e));
+    stage.on('pointerupoutside', () => this.onUp(null));
     stage.on('pointerdown', (e: FederatedPointerEvent) => {
       this.wake();
       // tocar em qualquer outro lugar desiste da troca de bandeja que esperava confirmacao
       if (e.target !== this.swapButton) this.disarmSwap();
+      // com a mira da chuveirada ligada, o toque no banho comeca a escolher a area; em outro lugar, desiste
+      if (this.aiming && e.target !== this.showerButton) this.pressAim(e);
     });
 
     this.syncBoard();
@@ -489,7 +520,18 @@ export class GameView {
     swap.hitArea = new Rectangle(-SWAP_BUTTON.w / 2 - 4, -SWAP_BUTTON.h / 2 - 4, SWAP_BUTTON.w + 8, SWAP_BUTTON.h + 8);
     swap.on('pointertap', () => this.tapSwap());
 
-    this.root.addChild(this.scoreText, this.recordText, this.comboText, pill, this.orangeText, settings, settingsIcon, help, helpIcon, album, shop, swap);
+    // ajuda "chuveirada": a pilula ao lado da troca; o toque nela liga a mira
+    const shower = this.showerButton;
+    shower.position.set(SHOWER_BUTTON.x + SHOWER_BUTTON.w / 2, SHOWER_BUTTON.y + SHOWER_BUTTON.h / 2);
+    this.showerLabel.anchor.set(0, 0.5);
+    this.showerPrice.anchor.set(0, 0.5);
+    shower.addChild(this.showerBack, this.showerArt, this.showerLabel, this.showerPrice);
+    shower.eventMode = 'static';
+    shower.cursor = 'pointer';
+    shower.hitArea = new Rectangle(-SHOWER_BUTTON.w / 2 - 4, -SHOWER_BUTTON.h / 2 - 4, SHOWER_BUTTON.w + 8, SHOWER_BUTTON.h + 8);
+    shower.on('pointertap', () => this.tapShower());
+
+    this.root.addChild(this.scoreText, this.recordText, this.comboText, pill, this.orangeText, settings, settingsIcon, help, helpIcon, album, shop, swap, shower);
   }
 
   private buildHints(): void {
@@ -611,6 +653,7 @@ export class GameView {
     this.orangeText.style.fontSize = oranges.length <= 4 ? 16 : oranges.length === 5 ? 14 : 12;
     this.recordText.text = `Recorde ${fmt(Math.max(this.record, this.game.score))}`;
     this.refreshSwap();
+    this.refreshShower();
   }
 
   private save(): void {
@@ -633,9 +676,11 @@ export class GameView {
 
   private startDrag(index: number, e: FederatedPointerEvent): void {
     const view = this.trayViews[index];
-    if (!view || this.drag || this.game.over) return;
+    // com o dedo da chuveirada encostado no banho, outro dedo nao pega peca
+    if (!view || this.drag || this.game.over || this.aimDown) return;
     this.wake();
     this.disarmSwap();
+    this.cancelAim();
     this.drag = { index, view, col: -1, row: -1, valid: false, fingerY: H, lines: { rows: [], cols: [] }, movedX: 0, lastX: null };
     this.sound('pegar');
     this.buzz(HAPTIC.pick);
@@ -654,6 +699,11 @@ export class GameView {
   }
 
   private onMove(e: FederatedPointerEvent): void {
+    if (this.aiming) {
+      // a mira acompanha o dedo encostado no banho; com mouse, acompanha o ponteiro mesmo sem apertar
+      this.pointAim(this.boardCell(e));
+      return;
+    }
     const d = this.drag;
     if (!d) return;
     const p = this.root.toLocal(e.global);
@@ -722,9 +772,18 @@ export class GameView {
   private drawGhost(): void {
     const g = this.ghost;
     g.clear();
+    const pulse = 0.5 + 0.5 * Math.sin((this.time / 520) * Math.PI * 2);
+    if (this.aim) {
+      // a mira da chuveirada: o quadrado acende como a fileira prestes a fechar; sem capivara dentro, fica apagado
+      const { area, wet } = this.aim;
+      const side = STEP * (area.size - 1) + CELL + 6;
+      const box = g.roundRect(cellX(area.col) - 3, cellY(area.row) - 3, side, side, 9);
+      if (wet) box.fill({ color: GLOW, alpha: 0.8 + 0.18 * pulse }).stroke({ width: 2.5, color: COLORS.white, alpha: 0.55 + 0.45 * pulse });
+      else box.fill({ color: COLORS.white, alpha: 0.2 }).stroke({ width: 2.5, color: COLORS.white, alpha: 0.55 });
+      return;
+    }
     const d = this.drag;
     if (!d || !d.valid) return;
-    const pulse = 0.5 + 0.5 * Math.sin((this.time / 520) * Math.PI * 2);
     for (const r of d.lines.rows) {
       g.roundRect(GRID_X - 3, cellY(r) - 3, STEP * (SIZE - 1) + CELL + 6, CELL + 6, 9)
         .fill({ color: GLOW, alpha: 0.8 + 0.18 * pulse })
@@ -754,7 +813,12 @@ export class GameView {
     if (d.lines.rows.length + d.lines.cols.length > 0) this.drawGhost();
   }
 
-  private onUp(): void {
+  /** O dedo saiu da tela. `e` e null quando ele saiu fora do jogo (`pointerupoutside`). */
+  private onUp(e: FederatedPointerEvent | null): void {
+    if (this.aiming) {
+      this.releaseAim(e);
+      return;
+    }
     const d = this.drag;
     if (!d) return;
     this.drag = null;
@@ -1022,9 +1086,21 @@ export class GameView {
 
   /** As fileiras limpas acendem assim que a peca bate na agua e apagam enquanto as capivaras saltam. */
   private lightBands(lines: Lines, lineCount: number): void {
+    if (lineCount === 0) return;
     const g = new Graphics();
     for (const r of lines.rows) g.roundRect(GRID_X - 3, cellY(r) - 3, STEP * (SIZE - 1) + CELL + 6, CELL + 6, 9).fill(COLORS.white);
     for (const c of lines.cols) g.roundRect(cellX(c) - 3, GRID_Y - 3, CELL + 6, STEP * (SIZE - 1) + CELL + 6, 9).fill(COLORS.white);
+    this.glow(g, lineCount);
+  }
+
+  /** A area da chuveirada acende como uma fileira limpa: dourada enquanto a agua cai, branca no estouro. */
+  private lightArea(area: Area): void {
+    const side = STEP * (area.size - 1) + CELL + 6;
+    this.glow(new Graphics().roundRect(cellX(area.col) - 3, cellY(area.row) - 3, side, side, 9).fill(COLORS.white), 1);
+  }
+
+  /** Acende `g` embaixo das capivaras ate o instante da limpeza e apaga em seguida. */
+  private glow(g: Graphics, lineCount: number): void {
     g.tint = GLOW;
     g.alpha = 0.8;
     this.bands.addChild(g);
@@ -1244,6 +1320,7 @@ export class GameView {
     this.tweens.add(320, (p) => this.shopButton.scale.set(ease.backOut(p)), { delay: 120 });
     // as ajudas chegam junto com a loja
     this.refreshSwap();
+    this.refreshShower();
   }
 
   // ---------- ajudas pagas com laranjinhas ----------
@@ -1271,9 +1348,49 @@ export class GameView {
     });
   }
 
-  /** A troca de bandeja pode ser usada agora: partida em andamento, fora da jogada guiada, sem painel e sem peca na mao. */
+  /** Uma ajuda da faixa da bandeja pode ser usada agora: partida em andamento, fora da jogada guiada, sem painel e sem peca na mao. */
+  private get helpsReady(): boolean {
+    return this.overlay.children.length === 0 && !this.drag && this.tutorial === null && !this.game.over;
+  }
+
+  /** A troca de bandeja pode ser usada agora (ver `helpsReady`) e da para garantir 3 pecas que cabem. */
   private get swapReady(): boolean {
-    return this.overlay.children.length === 0 && !this.drag && this.tutorial === null && this.game.canSwapTray();
+    return this.helpsReady && this.game.canSwapTray();
+  }
+
+  /**
+   * Desenha uma pilula de ajuda com as partes centradas: o desenho, o nome, a laranjinha e o preco. `lit` e a pilula
+   * laranja, de quem espera o jogador. Sem `showName` o nome some (e o "faltam N" que nao cabe ao lado dele); sem
+   * `price` somem a laranjinha e o preco.
+   */
+  private paintPill(
+    pill: HelpPill, box: { w: number; h: number }, icon: (g: Graphics, x: number, y: number, color: number) => void,
+    name: string, showName: boolean, price: string | null, lit: boolean,
+  ): void {
+    const ink = lit ? COLORS.white : COLORS.ink;
+    pill.name.text = name;
+    pill.name.style.fill = ink;
+    pill.name.visible = showName;
+    pill.price.text = price ?? '';
+    pill.price.style.fill = ink;
+    pill.price.visible = price !== null;
+    const nameW = showName ? pill.name.width : 0;
+    const priceW = price !== null ? 14 + 5 + pill.price.width : 0;
+    const total = 20 + (nameW > 0 ? 7 + nameW : 0) + (priceW > 0 ? (nameW > 0 ? 14 : 9) + priceW : 0);
+    let x = -total / 2;
+    pill.back.clear().roundRect(-box.w / 2, -box.h / 2, box.w, box.h, box.h / 2).fill(lit ? COLORS.orange : COLORS.white);
+    pill.art.clear();
+    icon(pill.art, x + 10, 0, ink);
+    x += 20;
+    if (nameW > 0) {
+      pill.name.position.set(x + 7, 0);
+      x += 7 + nameW;
+    }
+    if (price !== null) {
+      x += nameW > 0 ? 14 : 9;
+      coin(pill.art, x + 7, 1, 7, lit ? COLORS.white : COLORS.orange);
+      pill.price.position.set(x + 19, 0);
+    }
   }
 
   /**
@@ -1286,25 +1403,168 @@ export class GameView {
     if (!button.visible) return;
     const missing = missingForHelp(this.wallet, 'troca');
     const armed = this.swapArmedUntil > 0 && missing === 0;
-    const ink = armed ? COLORS.white : COLORS.ink;
-    const { w, h } = SWAP_BUTTON;
-    this.swapLabel.text = armed ? 'Trocar?' : 'Trocar';
-    this.swapLabel.style.fill = ink;
-    this.swapPrice.text = missing > 0 ? `faltam ${fmt(missing)}` : fmt(HELP_PRICES.troca);
-    this.swapPrice.style.fill = ink;
-    // setas, nome, laranjinha e preco, centrados na pilula
-    const total = 20 + 7 + this.swapLabel.width + 14 + 14 + 5 + this.swapPrice.width;
-    let x = -total / 2;
-    this.swapBack.clear().roundRect(-w / 2, -h / 2, w, h, h / 2).fill(armed ? COLORS.orange : COLORS.white);
-    this.swapArt.clear();
-    swapArrows(this.swapArt, x + 10, 0, 6.5, ink);
-    x += 27;
-    this.swapLabel.position.set(x, 0);
-    x += this.swapLabel.width + 14;
-    coin(this.swapArt, x + 7, 1, 7, armed ? COLORS.white : COLORS.orange);
-    x += 19;
-    this.swapPrice.position.set(x, 0);
+    this.paintPill(
+      { back: this.swapBack, art: this.swapArt, name: this.swapLabel, price: this.swapPrice }, SWAP_BUTTON,
+      (g, x, y, color) => swapArrows(g, x, y, 6.5, color),
+      armed ? 'Trocar?' : 'Trocar', missing === 0, missing > 0 ? `faltam ${fmt(missing)}` : fmt(HELP_PRICES.troca), armed,
+    );
     button.alpha = missing > 0 ? 0.55 : 1;
+  }
+
+  /**
+   * Redesenha a pilula da chuveirada: o preco; "faltam N", apagada, quando a carteira nao cobre; laranja com
+   * "Cancelar" enquanto a mira esta ligada. Aparece e some junto com a da troca.
+   */
+  private refreshShower(): void {
+    const button = this.showerButton;
+    button.visible = this.shopButton.visible && this.tutorial === null;
+    if (!button.visible) return;
+    const missing = missingForHelp(this.wallet, 'chuveirada');
+    const price = this.aiming ? null : missing > 0 ? `faltam ${fmt(missing)}` : fmt(HELP_PRICES.chuveirada);
+    this.paintPill(
+      { back: this.showerBack, art: this.showerArt, name: this.showerLabel, price: this.showerPrice }, SHOWER_BUTTON,
+      showerHead, this.aiming ? 'Cancelar' : 'Chuveirada', this.aiming || missing === 0, price, this.aiming,
+    );
+    button.alpha = missing > 0 && !this.aiming ? 0.55 : 1;
+  }
+
+  /**
+   * Toque na pilula da chuveirada: sem saldo so avisa; com saldo liga a mira, e o toque seguinte no banho escolhe a
+   * area. Com a mira ligada, o toque na pilula desiste. As laranjinhas so saem quando a area e aplicada.
+   */
+  private tapShower(): void {
+    if (this.aiming) {
+      this.sound('botao');
+      this.cancelAim();
+      return;
+    }
+    if (!this.helpsReady) return;
+    const missing = missingForHelp(this.wallet, 'chuveirada');
+    if (missing > 0) {
+      this.refuse();
+      this.popup(`Faltam ${fmt(missing)}`, this.showerButton.x, SHOWER_BUTTON.y - 12, 16, COLORS.ink);
+      return;
+    }
+    this.aiming = true;
+    this.sound('botao');
+    this.setCaption(CAPTION_SHOWER);
+    this.refreshShower();
+    this.tweens.add(200, (p) => this.showerButton.scale.set(1 + 0.08 * Math.sin(Math.PI * p)));
+  }
+
+  /** Desliga a mira da chuveirada sem aplicar nada. */
+  private cancelAim(): void {
+    if (!this.aiming) return;
+    this.aiming = false;
+    this.aimDown = false;
+    this.pointAim(null);
+    this.setCaption('');
+    this.refreshShower();
+  }
+
+  /** A casa do tabuleiro embaixo do ponteiro; null fora da moldura do banho. Na beira da moldura vale a casa mais perto. */
+  private boardCell(e: FederatedPointerEvent): { col: number; row: number } | null {
+    const p = this.root.toLocal(e.global);
+    if (p.x < BOARD_FRAME.x || p.y < BOARD_FRAME.y || p.x > BOARD_FRAME.x + BOARD_FRAME.w || p.y > BOARD_FRAME.y + BOARD_FRAME.h) return null;
+    const at = (v: number, origin: number) => clamp(Math.floor((v - origin + (STEP - CELL) / 2) / STEP), 0, SIZE - 1);
+    return { col: at(p.x, GRID_X), row: at(p.y, GRID_Y) };
+  }
+
+  /**
+   * Aponta a mira para a area em volta da casa dada (null: fora do banho). As capivaras de dentro se animam, como as
+   * da fileira prestes a fechar.
+   */
+  private pointAim(cell: { col: number; row: number } | null): void {
+    const area = cell ? showerArea(cell.col, cell.row) : null;
+    const before = this.aim?.area ?? null;
+    if (area?.col === before?.col && area?.row === before?.row) return;
+    this.calmDown();
+    this.aim = area ? { area, wet: this.game.canShower(area.col + 1, area.row + 1) } : null;
+    if (area) {
+      this.audio?.sfx.tick();
+      for (let r = area.row; r < area.row + area.size; r++) {
+        for (let c = area.col; c < area.col + area.size; c++) {
+          const tile = this.tiles[r][c];
+          if (!tile.visible) continue;
+          tile.setPose('relax');
+          tile.setExcited((c - area.col + r - area.row) * 0.7);
+          this.excited.push(tile);
+        }
+      }
+    }
+    this.drawGhost();
+  }
+
+  /** Com a mira ligada, o dedo encostou: no banho, comeca a escolher a area; em outro lugar, desiste. */
+  private pressAim(e: FederatedPointerEvent): void {
+    const cell = this.boardCell(e);
+    if (!cell) {
+      this.cancelAim();
+      return;
+    }
+    this.aimDown = true;
+    this.pointAim(cell);
+  }
+
+  /**
+   * Com a mira ligada, o dedo saiu: sobre uma area com capivara, a chuveirada e aplicada; sobre uma area vazia nada
+   * acontece e a mira continua; fora do banho, desiste.
+   */
+  private releaseAim(e: FederatedPointerEvent | null): void {
+    if (!this.aimDown) return;
+    this.aimDown = false;
+    const cell = e ? this.boardCell(e) : null;
+    if (!cell) {
+      this.cancelAim();
+      return;
+    }
+    this.pointAim(cell);
+    if (!this.aim?.wet) {
+      this.sound('invalido');
+      // o dedo foi embora e a mira some; o ponteiro do mouse continua ali, e ela fica
+      if (e?.pointerType !== 'mouse') this.pointAim(null);
+      return;
+    }
+    this.applyShower(this.aim.area);
+  }
+
+  /**
+   * A chuveirada cai na area escolhida: as laranjinhas saem da carteira, a agua cai, as capivaras da area saltam do
+   * banho e a partida segue com o combo como estava.
+   */
+  private applyShower(area: Area): void {
+    const pay = payHelp(this.wallet, 'chuveirada');
+    const result = pay.paid ? this.game.shower(area.col + 1, area.row + 1) : null;
+    this.cancelAim();
+    if (!result) return;
+    this.spend(pay.wallet, HELP_PRICES.chuveirada);
+    this.syncBoard();
+    this.lightArea(area);
+    this.rain(area);
+    const middle = (area.size - 1) / 2;
+    this.popCleared(result.cleared, result.lines, result.orangesGained, { col: area.col + middle, row: area.row + middle });
+    this.sound('respingo');
+    this.audio?.sfx.clear(1, CLEAR_DELAY_MS / 1000);
+    this.sound('capi_suspiro', CLEAR_DELAY_MS);
+    this.later(CLEAR_DELAY_MS, () => this.buzz(HAPTIC.clear(1)));
+    this.scared = occupancy(this.game.board) > SCARED_OCCUPANCY;
+    this.save();
+    this.refreshHud();
+  }
+
+  /** A agua da chuveirada: gotas que caem de cima sobre a area ate o instante em que as capivaras saltam. */
+  private rain(area: Area): void {
+    const side = STEP * (area.size - 1) + CELL;
+    for (let i = 0; i < 30; i++) {
+      const size = 0.55 + Math.random() * 0.5;
+      this.sparks.spawn('drop', {
+        x: cellX(area.col) + Math.random() * side,
+        y: cellY(area.row) - 70 + Math.random() * 50,
+        vx: 0, vy: 330 + Math.random() * 120, gravity: 500,
+        life: 250 + Math.random() * 120, delay: Math.random() * (CLEAR_DELAY_MS - 120),
+        scale: [size, size * 0.8], fadeFrom: 0.8,
+      });
+    }
   }
 
   /** Desiste da troca de bandeja que esperava o segundo toque. */
@@ -1695,6 +1955,9 @@ export class GameView {
     this.scoreHoldUntil = 0;
     this.orangesFlying = 0;
     this.swapArmedUntil = 0;
+    this.aiming = false;
+    this.aim = null;
+    this.aimDown = false;
     this.excited.length = 0;
     for (const { tile } of this.leaving) tile.destroy({ children: true });
     this.leaving.length = 0;
@@ -1756,6 +2019,8 @@ export class GameView {
     this.sparks.tick(ms);
     this.tweens.tick(ms);
     this.swayDrag(ms);
+    // a mira da chuveirada pulsa: o desenho e refeito a cada quadro
+    if (this.aim) this.drawGhost();
 
     this.idle += ms;
     if (!this.sleeping && this.idle > SLEEP_AFTER_MS && !this.drag && !this.game.over) {

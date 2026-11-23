@@ -1,4 +1,4 @@
-import { canPlace, clearLines, createBoard, fitsAnywhere, fullLines, fullestLines, occupancy, place, type Board, type ClearedCell, type Lines } from './board';
+import { canPlace, clearArea, clearLines, createBoard, fitsAnywhere, fullLines, fullestLines, occupancy, place, showerArea, type Board, type ClearedCell, type Lines } from './board';
 import { shapeById } from './pieces';
 import { createRng, type Rng } from './rng';
 import { EMPTY_BOARD_BONUS, moveScore, nextCombo } from './scoring';
@@ -46,6 +46,7 @@ export interface MoveResult {
 /**
  * O que uma ajuda tirou do tabuleiro. Ajuda nao da pontos nem mexe no combo; as laranjas das capivaras que sairam
  * sao coletadas, e as que levavam amigo trazem o numero dele em `friend`, como na limpeza de uma jogada.
+ * `lines` sao as fileiras e colunas que a ajuda limpou; a chuveirada limpa uma area, e as traz vazias.
  */
 export interface HelpResult {
   lines: Lines;
@@ -244,6 +245,32 @@ export class Game {
     this.revived = true;
     this.drawHelpTray();
     return { lines, cleared, orangesGained };
+  }
+
+  /** O que a chuveirada tiraria com o toque na casa (col, row); null se a casa nao existe. */
+  private showered(col: number, row: number): { board: Board; cleared: ClearedCell[] } | null {
+    const area = showerArea(col, row);
+    return area ? clearArea(this.board, area) : null;
+  }
+
+  /** A chuveirada pode ser usada na casa (col, row): a partida esta em andamento e ha capivara na area dela. */
+  canShower(col: number, row: number): boolean {
+    return !this.over && (this.showered(col, row)?.cleared.length ?? 0) > 0;
+  }
+
+  /**
+   * Ajuda "chuveirada": as capivaras da area 3x3 em volta da casa tocada saem do tabuleiro (ver `showerArea`). Nao
+   * e jogada: nao da pontos, nao mexe no combo nem na contagem de jogadas secas, nao troca a bandeja e nao sorteia
+   * nada. Nao tem limite por partida. Devolve null, sem mudar nada, se nao puder ser usada (partida acabada, casa que
+   * nao existe ou area sem capivara).
+   */
+  shower(col: number, row: number): HelpResult | null {
+    if (!this.canShower(col, row)) return null;
+    const { board, cleared } = this.showered(col, row)!;
+    const orangesGained = cleared.filter((c) => c.orange).length;
+    this.board = board;
+    this.oranges += orangesGained;
+    return { lines: { rows: [], cols: [] }, cleared, orangesGained };
   }
 
   /**

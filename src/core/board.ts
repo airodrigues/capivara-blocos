@@ -95,6 +95,42 @@ export function fullestLines(board: Board, count: number): Lines {
   return { rows: pick(true), cols: pick(false) };
 }
 
+/** Lado, em casas, da area que a chuveirada limpa. */
+export const SHOWER_SIZE = 3;
+
+/** Um quadrado de casas do tabuleiro: o canto de cima a esquerda e o lado. */
+export interface Area {
+  col: number;
+  row: number;
+  size: number;
+}
+
+/**
+ * A area que a chuveirada limpa quando o jogador toca a casa (col, row): as 9 casas em volta dela. Na beira e no
+ * canto a area e empurrada para dentro, para ter sempre 9 casas do tabuleiro. Casa que nao existe nao tem area.
+ * A tela desenha a mira com esta mesma conta: o que acende e o que sai.
+ */
+export function showerArea(col: number, row: number): Area | null {
+  if (!Number.isInteger(col) || !Number.isInteger(row) || col < 0 || row < 0 || col >= SIZE || row >= SIZE) return null;
+  const inside = (n: number) => Math.min(Math.max(n - (SHOWER_SIZE - 1) / 2, 0), SIZE - SHOWER_SIZE);
+  return { col: inside(col), row: inside(row), size: SHOWER_SIZE };
+}
+
+/** Esvazia as casas de `area`. As capivaras que sairam vem em `cleared`, fileira por fileira. */
+export function clearArea(board: Board, area: Area): { board: Board; cleared: ClearedCell[] } {
+  const next = board.map((r) => r.slice());
+  const cleared: ClearedCell[] = [];
+  for (let r = Math.max(0, area.row); r < Math.min(SIZE, area.row + area.size); r++) {
+    for (let c = Math.max(0, area.col); c < Math.min(SIZE, area.col + area.size); c++) {
+      const cell = board[r][c];
+      if (cell === null) continue;
+      cleared.push({ col: c, row: r, orange: cell.orange, tone: cell.tone, visual: cell.visual, friend: cell.friend });
+      next[r][c] = null;
+    }
+  }
+  return { board: next, cleared };
+}
+
 export function fitsAnywhere(board: Board, shape: Shape): boolean {
   for (let r = 0; r <= SIZE - shape.height; r++) {
     for (let c = 0; c <= SIZE - shape.width; c++) {

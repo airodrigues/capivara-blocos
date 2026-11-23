@@ -111,7 +111,7 @@ describe('loja', () => {
 
 describe('ajudas pagas com laranjinhas', () => {
   test('os precos sao os do plano', () => {
-    expect(HELP_PRICES).toEqual({ troca: 30, reviver: 60 });
+    expect(HELP_PRICES).toEqual({ troca: 30, chuveirada: 40, reviver: 60 });
   });
 
   test('faltam diz quanto falta na carteira; zero quando ja da', () => {
@@ -120,6 +120,9 @@ describe('ajudas pagas com laranjinhas', () => {
     expect(missingForHelp(30, 'troca')).toBe(0);
     expect(missingForHelp(59, 'reviver')).toBe(1);
     expect(missingForHelp(500, 'reviver')).toBe(0);
+    expect(missingForHelp(0, 'chuveirada')).toBe(40);
+    expect(missingForHelp(39, 'chuveirada')).toBe(1);
+    expect(missingForHelp(40, 'chuveirada')).toBe(0);
   });
 
   test('pagar desconta o preco; sem saldo nada muda e a carteira nunca fica negativa', () => {
@@ -129,6 +132,9 @@ describe('ajudas pagas com laranjinhas', () => {
     expect(payHelp(60, 'reviver')).toEqual({ paid: true, wallet: 0 });
     expect(payHelp(59, 'reviver')).toEqual({ paid: false, wallet: 59 });
     expect(payHelp(0, 'reviver')).toEqual({ paid: false, wallet: 0 });
+    expect(payHelp(100, 'chuveirada')).toEqual({ paid: true, wallet: 60 });
+    expect(payHelp(40, 'chuveirada')).toEqual({ paid: true, wallet: 0 });
+    expect(payHelp(39, 'chuveirada')).toEqual({ paid: false, wallet: 39 });
   });
 
   test('uma carteira paga trocas ate nao dar mais', () => {

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { SIZE, canPlace, createBoard, fitsAnywhere, fullestLines, occupancy, place, type Board } from '../../src/core/board';
+import { SIZE, canPlace, clearArea, createBoard, fitsAnywhere, fullestLines, occupancy, place, showerArea, type Board } from '../../src/core/board';
 import { Game, type GameSnapshot, type Move } from '../../src/core/game';
 import { shapeById } from '../../src/core/pieces';
 import { createRng } from '../../src/core/rng';
@@ -275,6 +275,148 @@ describe('reviver', () => {
       // "cabem" e em alguma ordem: uma peca pode so caber depois que outra limpa uma fileira, mas ao menos 1 cabe ja
       expect(g.tray.some((p) => p !== null && fitsAnywhere(g.board, p.shape))).toBe(true);
       expect(playAnyLegalMove(g, rng)).toBe(true);
+    }
+  });
+});
+
+describe('area da chuveirada', () => {
+  test('sao as 9 casas em volta da casa tocada', () => {
+    expect(showerArea(3, 4)).toEqual({ col: 2, row: 3, size: 3 });
+    expect(showerArea(1, 1)).toEqual({ col: 0, row: 0, size: 3 });
+    expect(showerArea(6, 6)).toEqual({ col: 5, row: 5, size: 3 });
+  });
+
+  test('na beira e no canto a area e empurrada para dentro do tabuleiro', () => {
+    expect(showerArea(0, 0)).toEqual({ col: 0, row: 0, size: 3 });
+    expect(showerArea(7, 0)).toEqual({ col: 5, row: 0, size: 3 });
+    expect(showerArea(0, 7)).toEqual({ col: 0, row: 5, size: 3 });
+    expect(showerArea(7, 7)).toEqual({ col: 5, row: 5, size: 3 });
+    expect(showerArea(4, 0)).toEqual({ col: 3, row: 0, size: 3 });
+    expect(showerArea(7, 3)).toEqual({ col: 5, row: 2, size: 3 });
+  });
+
+  test('casa que nao existe nao tem area', () => {
+    for (const [c, r] of [[-1, 3], [8, 3], [3, -1], [3, 8], [2.5, 3], [NaN, 0]]) expect(showerArea(c, r)).toBeNull();
+  });
+
+  test('limpar a area tira so as capivaras dela e devolve um tabuleiro novo', () => {
+    const b = boardFrom(['###.....', '#o#.....', '##a#....', '...#....']);
+    const { board, cleared } = clearArea(b, { col: 0, row: 0, size: 3 });
+    expect(cleared).toHaveLength(9);
+    expect(cleared.filter((c) => c.orange).map((c) => [c.col, c.row])).toEqual([[1, 1]]);
+    expect(cleared.filter((c) => c.friend !== null).map((c) => [c.col, c.row, c.friend])).toEqual([[2, 2, 4]]);
+    expect(board[2][3]).not.toBeNull();
+    expect(board[3][3]).not.toBeNull();
+    expect(occupancy(board)).toBe(2 / 64);
+    // o tabuleiro de antes nao muda
+    expect(occupancy(b)).toBe(11 / 64);
+  });
+});
+
+describe('chuveirada', () => {
+  const WET = boardFrom([
+    '........',
+    '..#o....',
+    '..#a#...',
+    '...#....',
+    '........',
+    '.....###',
+    '.....#o#',
+    '.....###',
+  ]);
+  const wetGame = (extra: Partial<GameSnapshot> = {}) =>
+    Game.restore(snapshot({ board: WET, tray: [piece('quadrado2'), null, piece('linha3-h')], score: 1230, combo: 3, dry: 2, oranges: 6, trayNumber: 14, rngState: 99, ...extra }));
+
+  test('tira as capivaras da area 3x3 em volta da casa tocada e deixa o resto onde estava', () => {
+    const g = wetGame();
+    const result = g.shower(3, 2)!;
+    expect(result.lines).toEqual({ rows: [], cols: [] });
+    expect(result.cleared.map((c) => [c.col, c.row])).toEqual([[2, 1], [3, 1], [2, 2], [3, 2], [4, 2], [3, 3]]);
+    for (let r = 1; r <= 3; r++) for (let c = 2; c <= 4; c++) expect(g.board[r][c]).toBeNull();
+    expect(occupancy(g.board)).toBe(9 / 64);
+    expect(g.over).toBe(false);
+  });
+
+  test('nao da pontos, nao mexe no combo nem na bandeja; laranjas e amigos das capivaras limpas sao coletados', () => {
+    const g = wetGame();
+    const tray = g.snapshot().tray;
+    const result = g.shower(3, 2)!;
+    expect([g.score, g.combo, g.dry, g.trayNumber, g.revived]).toEqual([1230, 3, 2, 14, false]);
+    expect(result.orangesGained).toBe(1);
+    expect(g.oranges).toBe(7);
+    expect(result.cleared.filter((c) => c.friend !== null).map((c) => [c.col, c.row, c.friend])).toEqual([[3, 2, 4]]);
+    expect(g.snapshot().tray).toEqual(tray);
+    expect(g.moves).toHaveLength(0);
+  });
+
+  test('no canto limpa a area empurrada para dentro', () => {
+    const g = wetGame();
+    expect(g.canShower(7, 7)).toBe(true);
+    const result = g.shower(7, 7)!;
+    expect(result.cleared).toHaveLength(9);
+    expect(result.orangesGained).toBe(1);
+    expect(occupancy(g.board)).toBe(6 / 64);
+  });
+
+  test('area sem capivara, casa que nao existe e partida acabada nao aceitam, e nada muda', () => {
+    const g = wetGame();
+    const before = g.snapshot();
+    expect(g.canShower(0, 5)).toBe(false);
+    expect(g.shower(0, 5)).toBeNull();
+    expect(g.canShower(8, 2)).toBe(false);
+    expect(g.shower(8, 2)).toBeNull();
+    expect(g.shower(-1, 0)).toBeNull();
+    expect(g.snapshot()).toEqual(before);
+
+    const over = stuckGame();
+    const stuck = over.snapshot();
+    expect(over.canShower(3, 3)).toBe(false);
+    expect(over.shower(3, 3)).toBeNull();
+    expect(over.snapshot()).toEqual(stuck);
+  });
+
+  test('nao tem limite por partida e nao gasta o gerador', () => {
+    const a = wetGame();
+    const b = wetGame();
+    expect(a.shower(3, 2)).not.toBeNull();
+    expect(a.shower(6, 6)).not.toBeNull();
+    expect(occupancy(a.board)).toBe(0);
+    expect(a.snapshot().rngState).toBe(b.snapshot().rngState);
+  });
+
+  test('a chuveirada fica na partida salva e a partida segue igual depois de recarregar', () => {
+    const g = wetGame();
+    g.shower(3, 2);
+    const resumed = reload(g);
+    expect(resumed.snapshot()).toEqual(g.snapshot());
+    expect(resumed.board).toEqual(g.board);
+    const rngA = createRng(8);
+    const rngB = createRng(8);
+    for (let i = 0; i < 15; i++) {
+      playAnyLegalMove(g, rngA);
+      playAnyLegalMove(resumed, rngB);
+    }
+    expect(resumed.snapshot()).toEqual(g.snapshot());
+  });
+
+  test('em partidas corridas, a chuveirada nunca acaba a partida nem mexe em pontos e combo', () => {
+    for (let seed = 1; seed <= 8; seed++) {
+      const g = new Game(seed);
+      const rng = createRng(seed + 300);
+      for (let i = 0; i < 300 && !g.over; i++) {
+        playAnyLegalMove(g, rng);
+        if (g.over || i % 6 !== 0) continue;
+        const col = Math.floor(rng() * SIZE);
+        const row = Math.floor(rng() * SIZE);
+        const filled = () => g.board.flat().filter((c) => c !== null).length;
+        const before = { score: g.score, combo: g.combo, dry: g.dry, filled: filled() };
+        const can = g.canShower(col, row);
+        const result = g.shower(col, row);
+        expect(result !== null, `semente ${seed}, jogada ${i}`).toBe(can);
+        expect([g.score, g.combo, g.dry, g.over]).toEqual([before.score, before.combo, before.dry, false]);
+        expect(filled()).toBe(before.filled - (result?.cleared.length ?? 0));
+        if (result) expect(result.cleared.length).toBeGreaterThan(0);
+      }
     }
   });
 });
