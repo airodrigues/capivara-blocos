@@ -170,6 +170,23 @@ describe('o que a capivara usa na cabeca', () => {
     expect(wornOf(tile).visible).toBe(false);
   });
 
+  test('o amigo ocupa o lugar do acessorio, na mesma caixa da capivara: quem leva amigo mostra so o amigo', () => {
+    const tile = new CapyTile(named, false);
+    tile.setLook(1, false, 'chapeu', 'sapo');
+    const [capy, worn] = tile.body.children as Sprite[];
+    expect(tile.wornName).toBe('amigo_sapo');
+    expect(worn.visible).toBe(true);
+    expect(worn.texture).toBe(named['amigo_sapo']);
+    expect(worn.position.x).toBe(capy.position.x);
+    expect(worn.position.y).toBe(capy.position.y);
+    expect(worn.scale.x).toBe(capy.scale.x);
+    // o amigo foi para o album: a capivara volta a mostrar o acessorio dela
+    tile.setLook(1, false, 'chapeu');
+    expect(tile.wornName).toBe('acess_chapeu');
+    tile.setLook(1, false, null, null);
+    expect(wornOf(tile).visible).toBe(false);
+  });
+
   test('o acessorio fica entre a capivara e a linha d\'agua e vai junto com o corpo em todo movimento', () => {
     const tile = new CapyTile(named, true);
     tile.setLook(1, false, 'patinho');

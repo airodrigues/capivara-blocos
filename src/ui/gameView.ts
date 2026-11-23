@@ -2,13 +2,14 @@ import { Container, Graphics, Rectangle, Sprite, Text, type FederatedPointerEven
 import { Game, SIZE, TUTORIAL_MOVE, fullLines, occupancy, place, tutorialSnapshot, type GameSnapshot, type Lines, type MoveResult, type Piece } from '../core';
 import type { Music } from '../audio/music';
 import type { Sfx } from '../audio/sfx';
+import { FRIEND_CENTERS, FRIEND_TITLES, REPEAT_ORANGES, collectFriend, friendByNumber, parseAlbum, type Friend } from './album';
 import type { Textures } from './assets';
 import { ACCESSORIES, BANDO_MAX, accessoryFor, parseBando, toggleBando, type Accessory } from './bando';
 import { CapyTile } from './capyTile';
 import { burstPlan, cascadeDelay, clamp, lineWord, shakeAmp, shakeOffset, squashSpring, wobble } from './fxMath';
 import { HAPTIC, buzz } from './haptics';
 import {
-  BOARD_FRAME, CAPTION_POS, CELL, COLORS, DRAG_LIFT, GRID_X, GRID_Y, H, HELP_BUTTON, ORANGE_CENTER, ORANGE_COUNTER, RECORD_POS, SCORE_POS, SETTINGS_BUTTON, STEP,
+  ALBUM_BUTTON, BOARD_FRAME, CAPTION_POS, CELL, COLORS, DRAG_LIFT, GRID_X, GRID_Y, H, HELP_BUTTON, ORANGE_CENTER, ORANGE_COUNTER, RECORD_POS, SCORE_POS, SETTINGS_BUTTON, STEP,
   TRAY, TRAY_CENTERS, TRAY_SCALE, W, cellX, cellY, type Pose,
 } from './layout';
 import { Particles } from './particles';
@@ -19,6 +20,10 @@ const SAVE_KEY = 'capivara-blocos.partida';
 const RECORD_KEY = 'capivara-blocos.recorde';
 const TUTORIAL_KEY = 'capivara-blocos.tutorial-visto';
 const BANDO_KEY = 'capivara-blocos.bando';
+/** Os amigos coletados, na ordem da coleta. */
+const ALBUM_KEY = 'capivara-blocos.album';
+/** Marca que o botao do album ja apareceu neste aparelho (a primeira partida acabou ou o primeiro amigo chegou). */
+const ALBUM_OPEN_KEY = 'capivara-blocos.album-liberado';
 /** No painel de configuracoes, distancia entre uma opcao de acessorio e a seguinte, em pontos. */
 const BANDO_STEP = 56;
 const CAPTION_DRAG = 'Arraste a peça até completar a linha';
@@ -48,6 +53,8 @@ const GLOW = 0xffd75e;
 const GOLD = 0xf2a03d;
 /** Intervalo entre a saida de uma laranjinha e a da seguinte, na mesma limpeza. */
 const ORANGE_STAGGER_MS = 90;
+/** Quanto dura o voo do amigo novo, da cabeca da capivara ate o botao do album. */
+const FRIEND_FLY_MS = 820;
 /** Maior lado, em pontos, que uma peca pode ter na bandeja. */
 const TRAY_SLOT = 112;
 
@@ -123,9 +130,11 @@ class PieceView extends Container {
     this.trayScale = Math.min(TRAY_SCALE, TRAY_SLOT / Math.max(this.pxW, this.pxH));
   }
 
-  /** Veste as capivaras da peca: tom, laranjinha e o acessorio que o bando da a cada uma. */
+  /** Veste as capivaras da peca: tom, laranjinha, o acessorio que o bando da a cada uma e o amigo de carona. */
   dress(bando: readonly Accessory[]): void {
-    this.tiles.forEach((tile, i) => tile.setLook(this.piece.tone, this.piece.oranges[i] === true, accessoryFor(bando, this.piece.visuals[i] ?? null)));
+    this.tiles.forEach((tile, i) =>
+      tile.setLook(this.piece.tone, this.piece.oranges[i] === true, accessoryFor(bando, this.piece.visuals[i] ?? null), friendByNumber(this.piece.friends[i])),
+    );
   }
 
   /** Levanta a peca da agua (k de 0 a 1): as capivaras sobem, a agua da bandeja some e a sombra aparece. */
@@ -154,6 +163,11 @@ class PieceView extends Container {
 export interface GameAudio {
   music: Pick<Music, 'enabled' | 'setEnabled'>;
   sfx: Pick<Sfx, 'enabled' | 'setEnabled' | 'play' | 'clear' | 'tick'>;
+}
+
+/** A tela do album, que e HTML e CSS por cima do jogo (ver albumScreen.ts). */
+export interface AlbumOpener {
+  open(collected: readonly Friend[]): void;
 }
 
 interface Drag {
@@ -222,6 +236,9 @@ export class GameView {
   private drag: Drag | null = null;
   /** Os acessorios que o jogador escolheu (ate 3); a vaga de cada capivara vem do nucleo. Fica guardado no aparelho. */
   private bando: Accessory[] = parseBando(storageGet(BANDO_KEY));
+  /** Os amigos que o jogador ja coletou, na ordem da coleta. Fica guardado no aparelho. */
+  private album: Friend[] = parseAlbum(storageGet(ALBUM_KEY));
+  private albumButton = new Container();
 
   private scoreText = label('0', 40, COLORS.ink, '700');
   private recordText = label('', 14, COLORS.inkSoft);
@@ -236,7 +253,7 @@ export class GameView {
   private caption = paragraph('', 17, COLORS.ink, 330, '700');
   private handClock = 0;
 
-  constructor(private tex: Textures, stage: Container, private audio: GameAudio | null = null) {
+  constructor(private tex: Textures, stage: Container, private audio: GameAudio | null = null, private albumScreen: AlbumOpener | null = null) {
     this.record = Number(storageGet(RECORD_KEY) ?? 0) || 0;
     this.game = this.loadOrNew();
     this.shownScore = this.game.score;
@@ -359,7 +376,22 @@ export class GameView {
     const helpIcon = label('?', 20, COLORS.ink, '700');
     helpIcon.position.set(HELP_BUTTON.x + HELP_BUTTON.w / 2, HELP_BUTTON.y + HELP_BUTTON.h / 2);
 
-    this.root.addChild(this.scoreText, this.recordText, this.comboText, pill, this.orangeText, settings, settingsIcon, help, helpIcon);
+    // album: uma pata desenhada. O botao gira em torno do meio dele, para pulsar quando chega um amigo
+    const album = this.albumButton;
+    album.position.set(ALBUM_BUTTON.x + ALBUM_BUTTON.w / 2, ALBUM_BUTTON.y + ALBUM_BUTTON.h / 2);
+    const paw = new Graphics();
+    paw.roundRect(-ALBUM_BUTTON.w / 2, -ALBUM_BUTTON.h / 2, ALBUM_BUTTON.w, ALBUM_BUTTON.h, 10).fill(COLORS.white);
+    paw.ellipse(0, 4.5, 6.6, 5.2).fill(COLORS.ink);
+    for (const [x, y] of [[-7.6, -1.8], [-2.8, -6.4], [2.8, -6.4], [7.6, -1.8]]) paw.ellipse(x, y, 2.3, 2.9).fill(COLORS.ink);
+    album.addChild(paw);
+    album.eventMode = 'static';
+    album.cursor = 'pointer';
+    album.hitArea = new Rectangle(-ALBUM_BUTTON.w / 2 - 2, -ALBUM_BUTTON.h / 2 - 6, ALBUM_BUTTON.w + 8, ALBUM_BUTTON.h + 12);
+    album.on('pointertap', () => this.showAlbum());
+    // o plano pede que o album so apareca depois da primeira partida; o primeiro amigo coletado tambem o traz
+    album.visible = this.album.length > 0 || storageGet(ALBUM_OPEN_KEY) === '1';
+
+    this.root.addChild(this.scoreText, this.recordText, this.comboText, pill, this.orangeText, settings, settingsIcon, help, helpIcon, album);
   }
 
   private buildHints(): void {
@@ -408,7 +440,7 @@ export class GameView {
         const tile = this.tiles[r][c];
         tile.visible = cell !== null;
         if (cell) {
-          tile.setLook(cell.tone, cell.orange, accessoryFor(this.bando, cell.visual));
+          tile.setLook(cell.tone, cell.orange, accessoryFor(this.bando, cell.visual), friendByNumber(cell.friend));
           tile.setPose(pose);
         } else {
           tile.clearMotions();
@@ -427,6 +459,11 @@ export class GameView {
     return this.bando;
   }
 
+  /** Os amigos ja coletados, na ordem da coleta. */
+  get collectedFriends(): readonly Friend[] {
+    return this.album;
+  }
+
   /** Troca o bando: as capivaras do tabuleiro, da bandeja e da peca carregada mudam de acessorio na hora. */
   setBando(bando: readonly Accessory[]): void {
     this.bando = parseBando(JSON.stringify(bando));
@@ -434,7 +471,7 @@ export class GameView {
     for (let r = 0; r < SIZE; r++) {
       for (let c = 0; c < SIZE; c++) {
         const cell = this.game.board[r][c];
-        if (cell) this.tiles[r][c].setLook(cell.tone, cell.orange, accessoryFor(this.bando, cell.visual));
+        if (cell) this.tiles[r][c].setLook(cell.tone, cell.orange, accessoryFor(this.bando, cell.visual), friendByNumber(cell.friend));
       }
     }
     for (const view of [...this.trayViews, this.drag?.view]) if (view && !view.destroyed) view.dress(this.bando);
@@ -722,13 +759,15 @@ export class GameView {
       this.orangesFlying += result.orangesGained;
       this.lightBands(result.lines, lineCount);
       let flying = 0;
+      let friendsOut = 0;
       // as laranjinhas saem na ordem da cascata, uma depois da outra, para o som de cada uma nao cair em cima do da outra
       const ordered = result.cleared
         .map((cell) => ({ cell, delay: CLEAR_DELAY_MS + cascadeDelay(cell.col - origin.col, cell.row - origin.row) }))
         .sort((a, b) => a.delay - b.delay);
       for (const { cell, delay } of ordered) {
         const tile = new CapyTile(this.tex, false);
-        tile.setLook(cell.tone, cell.orange, accessoryFor(this.bando, cell.visual));
+        const friend = friendByNumber(cell.friend);
+        tile.setLook(cell.tone, cell.orange, accessoryFor(this.bando, cell.visual), friend);
         tile.setPose('relax');
         tile.position.set(cellX(cell.col), cellY(cell.row));
         this.leavingLayer.addChild(tile);
@@ -737,6 +776,8 @@ export class GameView {
         this.popOut(tile, delay, cell.col < origin.col ? -1 : 1);
         this.later(delay, () => this.burst(cellX(cell.col) + CELL / 2, cellY(cell.row) + CELL / 2, plan.drops, plan.sparks, cell.col, cell.row));
         if (cell.orange) this.flyOrange(cellX(cell.col) + ORANGE_CENTER.x, cellY(cell.row) + ORANGE_CENTER.y - POP_JUMP / 2, delay + 120 + ORANGE_STAGGER_MS * flying++);
+        // a capivara que sai com um amigo na cabeca: e a coleta
+        if (friend && this.collect(friend, cell, tile, delay, delay + 120 + ORANGE_STAGGER_MS * flying, friendsOut++)) flying++;
       }
       // a onda da limpeza balanca quem ficou, mais forte perto da peca e com varias fileiras
       for (let r = 0; r < SIZE; r++) {
@@ -938,9 +979,89 @@ export class GameView {
     }, { delay: 70, alive: () => !t.destroyed, done: () => t.destroy() });
   }
 
-  private flyOrange(x: number, y: number, delay: number): void {
+  /**
+   * A capivara limpa levava um amigo. O novo entra no album e voa ate o botao dele; o repetido vira laranjinhas no
+   * contador da partida. O album e as laranjinhas ja valem aqui, na hora da jogada: a animacao so mostra.
+   * `nth` conta os amigos que sairam na mesma jogada, para o aviso de um nao cair em cima do aviso do outro.
+   * Devolve verdadeiro quando a coleta soltou uma laranja (o repetido), para a fila das laranjas andar.
+   */
+  private collect(friend: Friend, cell: { col: number; row: number; tone: number }, tile: CapyTile, delay: number, orangeDelay: number, nth: number): boolean {
+    const { album, isNew } = collectFriend(this.album, friend);
+    const [cx, cy] = FRIEND_CENTERS[friend];
+    const x = cellX(cell.col) + cx * CELL;
+    const y = cellY(cell.row) + cy * CELL - POP_JUMP / 2;
+    const title = FRIEND_TITLES[friend];
+    // o aviso fica acima do amigo, que cresce antes de voar
+    const noteY = y - 42 - 26 * nth;
+    if (!isNew) {
+      this.game.grantOranges(REPEAT_ORANGES);
+      this.orangesFlying += REPEAT_ORANGES;
+      this.flyOrange(x, y, orangeDelay, REPEAT_ORANGES);
+      this.later(delay + 160, () => this.popup(`${title} repetido: +${REPEAT_ORANGES}`, x, noteY, 17, GOLD, 1500));
+      return true;
+    }
+    this.album = album;
+    storageSet(ALBUM_KEY, JSON.stringify(album));
+    this.unlockAlbum();
+    // o amigo desce da capivara que salta e segue sozinho para o album
+    this.later(delay + 120, () => {
+      if (!tile.destroyed) tile.setLook(cell.tone, false);
+    });
+    this.flyFriend(friend, x, y, delay + 120);
+    this.later(delay + 160, () => this.popup(`Amigo novo: ${title}!`, x, noteY, 19, GOLD, 1700));
+    return false;
+  }
+
+  /** O amigo novo sai da cabeca da capivara, cresce no ar e pousa no botao do album. */
+  private flyFriend(friend: Friend, x: number, y: number, delay: number): void {
+    const s = new Sprite(this.tex[`amigo_${friend}`]);
+    // a figura ocupa a caixa inteira da capivara: o amigo gira e cresce em torno do meio dele
+    s.anchor.set(...FRIEND_CENTERS[friend]);
+    const base = CELL / s.texture.width;
+    s.position.set(x, y);
+    s.scale.set(base);
+    s.visible = false;
+    this.fxLayer.addChild(s);
+    const tx = this.albumButton.x;
+    const ty = this.albumButton.y;
+    this.tweens.add(FRIEND_FLY_MS, (p) => {
+      s.visible = true;
+      // primeiro sobe e cresce, para ser visto; depois vai para o botao, encolhendo ate caber nele
+      const up = Math.min(1, p / 0.35);
+      const k = p < 0.35 ? 0 : ease.in((p - 0.35) / 0.65);
+      s.position.set(x + (tx - x) * k, y + (ty - y) * k - 20 * ease.out(up) * (1 - k));
+      s.scale.set(base * (1 + 1.5 * ease.backOut(up) * (1 - 0.6 * k)));
+      s.rotation = 0.22 * Math.sin(Math.PI * 2 * p) * (1 - k);
+    }, {
+      delay,
+      alive: () => !s.destroyed,
+      done: () => {
+        s.destroy();
+        this.sound('amigo_novo');
+        this.tweens.add(300, (q) => this.albumButton.scale.set(1 + 0.3 * Math.sin(Math.PI * q)));
+      },
+    });
+  }
+
+  /** Abre a tela do album, que e HTML por cima do jogo. */
+  private showAlbum(): void {
+    if (this.overlay.children.length > 0 || this.drag) return;
+    this.sound('botao');
+    this.albumScreen?.open(this.album);
+  }
+
+  /** Mostra o botao do album, se ainda nao estava na tela, e lembra disso no aparelho. */
+  private unlockAlbum(): void {
+    storageSet(ALBUM_OPEN_KEY, '1');
+    if (this.albumButton.visible) return;
+    this.albumButton.visible = true;
+    this.tweens.add(320, (p) => this.albumButton.scale.set(ease.backOut(p)));
+  }
+
+  /** Uma laranja voa ate o contador; `amount` e quantas laranjinhas ela vale (o amigo repetido vale varias de uma vez). */
+  private flyOrange(x: number, y: number, delay: number, amount = 1): void {
     const o = new Graphics();
-    o.circle(0, 0, 6).fill(COLORS.orange);
+    o.circle(0, 0, amount > 1 ? 9 : 6).fill(COLORS.orange);
     o.position.set(x, y);
     o.visible = false;
     this.fxLayer.addChild(o);
@@ -954,7 +1075,7 @@ export class GameView {
       delay,
       done: () => {
         o.destroy();
-        this.orangesFlying = Math.max(0, this.orangesFlying - 1);
+        this.orangesFlying = Math.max(0, this.orangesFlying - amount);
         this.refreshHud();
         this.sound('laranjinha');
         this.tweens.add(180, (p) => this.orangeText.scale.set(1 + 0.35 * Math.sin(Math.PI * p)));
@@ -966,7 +1087,9 @@ export class GameView {
   private popup(text: string, x: number, y: number, size: number, color: number, life = 850): void {
     const t = label(text, size, color, '700');
     t.style.stroke = { color: color === COLORS.ink ? COLORS.white : COLORS.ink, width: size >= 22 ? 5 : 3.5, join: 'round' };
-    t.position.set(Math.min(W - 44, Math.max(44, x)), y);
+    // o texto inteiro fica dentro da tela, mesmo o aviso comprido de amigo novo perto da borda
+    const half = Math.max(44, t.width / 2 + 8);
+    t.position.set(Math.min(W - half, Math.max(half, x)), y);
     t.scale.set(0);
     this.fxLayer.addChild(t);
     this.tweens.add(life, (p) => {
@@ -988,6 +1111,8 @@ export class GameView {
 
   private showGameOver(): void {
     this.closeOverlay();
+    // a primeira partida acabou: o album passa a aparecer
+    this.unlockAlbum();
     const dim = new Graphics();
     dim.rect(0, 0, W, H).fill({ color: 0x1d2a30, alpha: 0.6 });
     dim.eventMode = 'static';

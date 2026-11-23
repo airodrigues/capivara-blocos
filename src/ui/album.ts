@@ -1,0 +1,80 @@
+/**
+ * O album: os amigos que o jogador ja coletou. Um amigo pega carona numa capivara e, quando a celula dela e limpa,
+ * vai para o album; o repetido vira laranjinhas. O nucleo so conhece o numero do amigo (`Cell.friend`): aqui o numero
+ * vira bicho, e aqui fica o que o jogador tem, guardado no aparelho.
+ */
+export const FRIENDS = [
+  'passaro', 'tartaruga', 'pato', 'sapo', 'tucano', 'arara', 'joaninha', 'borboleta', 'colhereiro', 'caracol', 'abelha', 'jacare',
+] as const;
+export type Friend = (typeof FRIENDS)[number];
+
+/** O nome de cada amigo na tela (`titulo` em arte/amigos/amigos_medidas.json). */
+export const FRIEND_TITLES: Record<Friend, string> = {
+  passaro: 'Pássaro',
+  tartaruga: 'Tartaruga',
+  pato: 'Pato',
+  sapo: 'Sapo',
+  tucano: 'Tucano',
+  arara: 'Arara-azul',
+  joaninha: 'Joaninha',
+  borboleta: 'Borboleta',
+  colhereiro: 'Colhereiro',
+  caracol: 'Caracol',
+  abelha: 'Abelha',
+  jacare: 'Jacarezinho',
+};
+
+/**
+ * O meio de cada amigo dentro da celula, em fracao dela (`centro_fracao` em arte/amigos/amigos_medidas.json).
+ * A figura do amigo ocupa a caixa inteira da capivara; e em torno deste ponto que ele cresce ao voar para o album.
+ */
+export const FRIEND_CENTERS: Record<Friend, readonly [number, number]> = {
+  passaro: [0.4414, 0.2051],
+  tartaruga: [0.4701, 0.2852],
+  pato: [0.4837, 0.209],
+  sapo: [0.4499, 0.2292],
+  tucano: [0.3796, 0.2415],
+  arara: [0.4121, 0.2643],
+  joaninha: [0.4948, 0.2715],
+  borboleta: [0.4505, 0.2435],
+  colhereiro: [0.418, 0.2383],
+  caracol: [0.4538, 0.2181],
+  abelha: [0.4408, 0.2279],
+  jacare: [0.4505, 0.237],
+};
+
+/** Quantas laranjinhas vale um amigo que o jogador ja tem. */
+export const REPEAT_ORANGES = 15;
+
+const isFriend = (value: unknown): value is Friend => (FRIENDS as readonly unknown[]).includes(value);
+
+/** O bicho de um numero de amigo do nucleo (ver `Cell.friend`); null para capivara sem amigo ou numero desconhecido. */
+export function friendByNumber(n: number | null | undefined): Friend | null {
+  return typeof n === 'number' ? (FRIENDS[n] ?? null) : null;
+}
+
+/**
+ * Le o album guardado no aparelho: os amigos na ordem em que foram coletados.
+ * Sem nada guardado, ou com texto que nao se entende, o album esta vazio; nomes desconhecidos e repetidos saem.
+ */
+export function parseAlbum(text: string | null): Friend[] {
+  if (text === null) return [];
+  try {
+    const list: unknown = JSON.parse(text);
+    if (!Array.isArray(list)) return [];
+    const out: Friend[] = [];
+    for (const item of list) if (isFriend(item) && !out.includes(item)) out.push(item);
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Coleta um amigo. O novo entra no fim do album; o repetido nao muda o album (ele vira `REPEAT_ORANGES` laranjinhas,
+ * que quem chama soma). Devolve sempre uma lista nova.
+ */
+export function collectFriend(album: readonly Friend[], friend: Friend): { album: Friend[]; isNew: boolean } {
+  if (album.includes(friend)) return { album: album.slice(), isNew: false };
+  return { album: [...album, friend], isNew: true };
+}

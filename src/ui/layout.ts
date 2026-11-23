@@ -22,6 +22,8 @@ export const ORANGE_COUNTER = { x: 302, y: 56, w: 76, h: 32 };
 /** Botao de configuracoes: abre o painel com as chaves de som e o recomecar partida. */
 export const SETTINGS_BUTTON = { x: 12, y: 56, w: 32, h: 32 };
 export const HELP_BUTTON = { x: 52, y: 56, w: 32, h: 32 };
+/** Botao do album de amigos; so aparece depois da primeira partida ou do primeiro amigo coletado. */
+export const ALBUM_BUTTON = { x: 92, y: 56, w: 32, h: 32 };
 export const CAPTION_POS = { x: 195, y: 208 };
 
 /** Topo da cabeca da capivara, em fracao da celula (de arte/capivara/capivara_medidas.json). Apoio dos acessorios. */

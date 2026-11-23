@@ -3,11 +3,14 @@ import type { Shape } from './pieces';
 export const SIZE = 8;
 
 /**
- * Uma capivara no tabuleiro: tom de pelagem (0 a 3), se carrega uma laranja e qual visual do bando ela usa.
+ * Uma capivara no tabuleiro: tom de pelagem (0 a 3), se carrega uma laranja, qual visual do bando ela usa e
+ * que amigo pega carona nela.
  * `visual` e o numero da vaga do bando (de 0 a 2), ou null para a capivara sem acessorio. O nucleo nao sabe que
  * acessorio esta em cada vaga: isso e escolha do jogador e fica na interface.
+ * `friend` e o numero do amigo (de 0 a `FRIEND_COUNT` - 1, ver spawner.ts) ou null. Que bicho e cada numero, e se o
+ * jogador ja tem esse amigo no album, tambem fica na interface.
  */
-export type Cell = { tone: number; orange: boolean; visual: number | null } | null;
+export type Cell = { tone: number; orange: boolean; visual: number | null; friend: number | null } | null;
 /** Tabuleiro indexado por [linha][coluna]. */
 export type Board = Cell[][];
 
@@ -22,6 +25,7 @@ export interface ClearedCell {
   orange: boolean;
   tone: number;
   visual: number | null;
+  friend: number | null;
 }
 
 export function createBoard(): Board {
@@ -38,12 +42,15 @@ export function canPlace(board: Board, shape: Shape, col: number, row: number): 
   return true;
 }
 
-/** Devolve um tabuleiro novo com a peca encaixada. `oranges` e `visuals` seguem a ordem de `shape.cells`. */
-export function place(board: Board, shape: Shape, col: number, row: number, tone: number, oranges: boolean[], visuals: (number | null)[] = []): Board {
+/** Devolve um tabuleiro novo com a peca encaixada. `oranges`, `visuals` e `friends` seguem a ordem de `shape.cells`. */
+export function place(
+  board: Board, shape: Shape, col: number, row: number, tone: number, oranges: boolean[],
+  visuals: (number | null)[] = [], friends: (number | null)[] = [],
+): Board {
   if (!canPlace(board, shape, col, row)) throw new Error(`Encaixe invalido: ${shape.id} em (${col}, ${row})`);
   const next = board.map((r) => r.slice());
   shape.cells.forEach(([dx, dy], i) => {
-    next[row + dy][col + dx] = { tone, orange: oranges[i] === true, visual: visuals[i] ?? null };
+    next[row + dy][col + dx] = { tone, orange: oranges[i] === true, visual: visuals[i] ?? null, friend: friends[i] ?? null };
   });
   return next;
 }
@@ -66,7 +73,7 @@ export function clearLines(board: Board, lines: Lines): { board: Board; cleared:
     for (let c = 0; c < SIZE; c++) {
       const cell = board[r][c];
       if (cell !== null && (rows.has(r) || cols.has(c))) {
-        cleared.push({ col: c, row: r, orange: cell.orange, tone: cell.tone, visual: cell.visual });
+        cleared.push({ col: c, row: r, orange: cell.orange, tone: cell.tone, visual: cell.visual, friend: cell.friend });
         next[r][c] = null;
       }
     }

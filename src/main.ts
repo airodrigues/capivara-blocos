@@ -2,6 +2,7 @@ import 'pixi.js/unsafe-eval';
 import { Application } from 'pixi.js';
 import { Music } from './audio/music';
 import { Sfx } from './audio/sfx';
+import { AlbumScreen } from './ui/albumScreen';
 import { capySizeFor, loadCapyTextures, loadTextures } from './ui/assets';
 import { CapyTile } from './ui/capyTile';
 import { GameView } from './ui/gameView';
@@ -31,12 +32,15 @@ async function start(): Promise<void> {
   // musica e efeitos usam o mesmo contexto de audio, cada um com seu no de ganho e sua chave no painel
   const music = new Music();
   const sfx = new Sfx(music);
-  const view = new GameView(textures, app.stage, { music, sfx });
+  // o album e HTML por cima do jogo; o som do botao Fechar sai pela mesma chave Efeitos do painel
+  const album = new AlbumScreen(document.body, () => sfx.play('botao'));
+  const view = new GameView(textures, app.stage, { music, sfx }, album);
 
   const fit = () => {
     const scale = fitScale();
     app.renderer.resize(Math.floor(W * scale), Math.floor(H * scale));
     view.root.scale.set(scale);
+    album.setScale(scale);
     app.stage.hitArea = app.screen;
     CapyTile.pixelsPerPoint = scale * app.renderer.resolution;
 
@@ -61,7 +65,7 @@ async function start(): Promise<void> {
   sfx.arm();
 
   // acesso para testes automaticos e depuracao no console
-  (window as unknown as { capivara: unknown }).capivara = { view, app, capySize: () => capySize, music, sfx };
+  (window as unknown as { capivara: unknown }).capivara = { view, app, capySize: () => capySize, music, sfx, album };
 }
 
 void start();

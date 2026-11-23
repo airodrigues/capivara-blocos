@@ -5,6 +5,8 @@ const urls = import.meta.glob('../assets/*.png', { eager: true, query: '?url', i
 const capyUrls = import.meta.glob('../assets/capivara/*/*.png', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
 /** Acessorios (laranjinha e os 7 do bando), nos mesmos lados e na mesma caixa da capivara: e so sobrepor. */
 const accessoryUrls = import.meta.glob('../assets/acessorios/*/*.png', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
+/** Os 12 amigos, tambem nos mesmos lados e na mesma caixa da capivara. */
+const friendUrls = import.meta.glob('../assets/amigos/*/*.png', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
 
 export type Textures = Record<string, Texture>;
 
@@ -42,15 +44,29 @@ export function loadTextures(): Promise<Textures> {
 const capyCache = new Map<number, Promise<Textures>>();
 
 /**
- * Carrega as 16 figuras da capivara (`capi_{pose}_{tom}`) e os 8 acessorios (`acess_{nome}`) no lado pedido.
- * Vem juntos para a capivara e o que ela usa na cabeca terem sempre o mesmo lado. Cada lado e carregado uma vez so.
+ * Carrega as 16 figuras da capivara (`capi_{pose}_{tom}`), os 8 acessorios (`acess_{nome}`) e os 12 amigos
+ * (`amigo_{nome}`) no lado pedido.
+ * Vem juntos para a capivara e o que ela leva na cabeca terem sempre o mesmo lado. Cada lado e carregado uma vez so.
  */
 export function loadCapyTextures(size: number): Promise<Textures> {
   let set = capyCache.get(size);
   if (!set) {
-    const entries = [...Object.entries(capyUrls), ...Object.entries(accessoryUrls)];
-    set = load(entries.filter(([path]) => path.includes(`/capivara/${size}/`) || path.includes(`/acessorios/${size}/`)));
+    const entries = [...Object.entries(capyUrls), ...Object.entries(accessoryUrls), ...Object.entries(friendUrls)];
+    set = load(entries.filter(([path]) => ['capivara', 'acessorios', 'amigos'].some((folder) => path.includes(`/${folder}/${size}/`))));
     capyCache.set(size, set);
   }
   return set;
+}
+
+/**
+ * Enderecos das figuras para a tela do album, que e HTML e usa <img>: a celula de agua, a linha d'agua, a capivara
+ * parada de um tom e a figura de um amigo, no lado pedido (um dos `CAPY_SIZES`).
+ */
+export function albumFigureUrls(size: number, tone: string): { water: string; line: string; capy: string; friend: (name: string) => string } {
+  return {
+    water: urls['../assets/agua_celula.png'],
+    line: urls['../assets/agua_linha.png'],
+    capy: capyUrls[`../assets/capivara/${size}/capi_parada_${tone}.png`],
+    friend: (name) => friendUrls[`../assets/amigos/${size}/amigo_${name}.png`],
+  };
 }

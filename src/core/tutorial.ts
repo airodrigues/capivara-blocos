@@ -16,18 +16,18 @@ export function tutorialSnapshot(seed: number): GameSnapshot {
   const row = TUTORIAL_MOVE.row;
   const tones = [0, 0, 3, 3, 3];
   tones.forEach((tone, col) => {
-    board[row][col] = { tone, orange: col === 2, visual: null };
+    board[row][col] = { tone, orange: col === 2, visual: null, friend: null };
   });
   // capivaras acima da linha: elas ficam paradas quando a linha some
-  board[row - 1][1] = { tone: 2, orange: false, visual: null };
-  board[row - 1][2] = { tone: 2, orange: false, visual: null };
-  board[row - 2][2] = { tone: 2, orange: false, visual: null };
+  board[row - 1][1] = { tone: 2, orange: false, visual: null, friend: null };
+  board[row - 1][2] = { tone: 2, orange: false, visual: null, friend: null };
+  board[row - 2][2] = { tone: 2, orange: false, visual: null, friend: null };
 
   return {
     seed,
     rngState: seed >>> 0,
     board,
-    tray: [null, { shape: shapeById('linha3-h'), tone: 1, oranges: [false, false, false], visuals: [null, null, null] }, null],
+    tray: [null, { shape: shapeById('linha3-h'), tone: 1, oranges: [false, false, false], visuals: [null, null, null], friends: [null, null, null] }, null],
     score: 0,
     combo: 0,
     dry: 0,

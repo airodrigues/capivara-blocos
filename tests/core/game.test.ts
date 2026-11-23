@@ -8,7 +8,7 @@ import type { Piece } from '../../src/core/spawner';
 const one = shapeById('um');
 const piece = (id: string, tone = 0, oranges?: boolean[]): Piece => {
   const shape = shapeById(id);
-  return { shape, tone, oranges: oranges ?? Array<boolean>(shape.size).fill(false), visuals: Array<number | null>(shape.size).fill(null) };
+  return { shape, tone, oranges: oranges ?? Array<boolean>(shape.size).fill(false), visuals: Array<number | null>(shape.size).fill(null), friends: Array<number | null>(shape.size).fill(null) };
 };
 
 function rowWithGap(board: Board, row: number, gapCol: number, orangeCol = -1): Board {
@@ -90,8 +90,8 @@ describe('jogada valida', () => {
     expect(result?.scoreGained).toBe(30);
     expect(g.score).toBe(30);
     expect(g.tray[0]).toBeNull();
-    expect(g.board[4][1]).toEqual({ tone: 2, orange: false, visual: null });
-    expect(g.board[4][3]).toEqual({ tone: 2, orange: false, visual: null });
+    expect(g.board[4][1]).toEqual({ tone: 2, orange: false, visual: null, friend: null });
+    expect(g.board[4][3]).toEqual({ tone: 2, orange: false, visual: null, friend: null });
     expect(g.moves).toEqual([{ tray: 0, col: 1, row: 4 }]);
   });
 
@@ -244,7 +244,7 @@ describe('salvar, retomar e reexecutar', () => {
       p.shape = { id: p.shape.id };
     }
     const g = Game.restore(old);
-    expect(g.board[3][2]).toEqual({ tone: 1, orange: true, visual: null });
+    expect(g.board[3][2]).toEqual({ tone: 1, orange: true, visual: null, friend: null });
     expect(g.tray[0]?.visuals).toEqual([null, null, null]);
     const result = g.play(2, 7, 3)!;
     expect(result.cleared).toHaveLength(SIZE);

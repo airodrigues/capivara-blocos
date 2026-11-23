@@ -1,4 +1,5 @@
 import { Container, Graphics, Sprite } from 'pixi.js';
+import type { Friend } from './album';
 import type { Textures } from './assets';
 import type { Accessory } from './bando';
 import { CELL, COLORS, HEAD_ANCHOR, TONE_NAMES, type Pose } from './layout';
@@ -51,8 +52,8 @@ interface Motion {
 }
 
 /**
- * Uma capivara numa celula de 44 pontos, em camadas: agua (opcional), capivara, o que ela usa na cabeca (laranjinha
- * ou acessorio do bando), linha d'agua e o "z" do sono.
+ * Uma capivara numa celula de 44 pontos, em camadas: agua (opcional), capivara, o que ela leva na cabeca (amigo,
+ * laranjinha ou acessorio do bando), linha d'agua e o "z" do sono.
  * A capivara amassa e boia em torno do centro da base, e o que esta na cabeca dela vai junto, por estar no mesmo `body`.
  */
 export class CapyTile extends Container {
@@ -61,7 +62,7 @@ export class CapyTile extends Container {
 
   readonly body = new Container();
   private capy: Sprite;
-  /** Laranjinha ou acessorio: figura na mesma caixa da capivara, sobreposta nela (a cabeca fica no mesmo lugar nas 4 poses). */
+  /** Amigo, laranjinha ou acessorio: figura na mesma caixa da capivara, sobreposta nela (a cabeca fica no mesmo lugar nas 4 poses). */
   private worn = new Sprite();
   private water: Sprite | null = null;
   private line: Sprite;
@@ -75,6 +76,7 @@ export class CapyTile extends Container {
   private pose: Pose = 'parada';
   private orange = false;
   private accessory: Accessory | null = null;
+  private friend: Friend | null = null;
   /** Fase propria para as capivaras nao boiarem em sincronia. */
   readonly phase = Math.random() * Math.PI * 2;
 
@@ -94,16 +96,21 @@ export class CapyTile extends Container {
     this.refresh();
   }
 
-  /** A laranjinha e o acessorio ocupam o mesmo lugar na cabeca: quem carrega laranja nao mostra acessorio. */
-  setLook(tone: number, orange: boolean, accessory: Accessory | null = null): void {
+  /**
+   * O amigo, a laranjinha e o acessorio ocupam o mesmo lugar na cabeca: quem leva amigo nao mostra mais nada, e
+   * quem carrega laranja nao mostra acessorio.
+   */
+  setLook(tone: number, orange: boolean, accessory: Accessory | null = null, friend: Friend | null = null): void {
     this.tone = tone;
     this.orange = orange;
     this.accessory = accessory;
+    this.friend = friend;
     this.refresh();
   }
 
-  /** Nome da figura que esta na cabeca (`acess_laranjinha`, `acess_chapeu`...), ou null quando nao ha nada. */
+  /** Nome da figura que esta na cabeca (`amigo_sapo`, `acess_laranjinha`, `acess_chapeu`...), ou null quando nao ha nada. */
   get wornName(): string | null {
+    if (this.friend) return `amigo_${this.friend}`;
     if (this.orange) return 'acess_laranjinha';
     return this.accessory ? `acess_${this.accessory}` : null;
   }
