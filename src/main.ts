@@ -1,8 +1,11 @@
 import 'pixi.js/unsafe-eval';
 import { Application } from 'pixi.js';
-import { loadTextures } from './ui/assets';
+import { Music } from './audio/music';
+import { Sfx } from './audio/sfx';
+import { capySizeFor, loadCapyTextures, loadTextures } from './ui/assets';
+import { CapyTile } from './ui/capyTile';
 import { GameView } from './ui/gameView';
-import { COLORS, H, W } from './ui/layout';
+import { CELL, COLORS, H, W } from './ui/layout';
 
 async function start(): Promise<void> {
   const host = document.getElementById('jogo')!;
@@ -17,23 +20,48 @@ async function start(): Promise<void> {
   });
   host.appendChild(app.canvas);
 
-  const textures = await loadTextures();
-  const view = new GameView(textures, app.stage);
-
   // a tela-base de 390x844 e escalada para caber na janela, sem distorcer
+  const fitScale = () => Math.min(window.innerWidth / W, window.innerHeight / H);
+  /** Lado da figura da capivara que serve para a celula no tamanho atual da tela, em pixels reais. */
+  const wantedCapySize = () => capySizeFor(CELL * fitScale() * app.renderer.resolution);
+
+  const textures = await loadTextures();
+  let capySize = wantedCapySize();
+  Object.assign(textures, await loadCapyTextures(capySize));
+  // musica e efeitos usam o mesmo contexto de audio, cada um com seu no de ganho e sua chave no painel
+  const music = new Music();
+  const sfx = new Sfx(music);
+  const view = new GameView(textures, app.stage, { music, sfx });
+
   const fit = () => {
-    const scale = Math.min(window.innerWidth / W, window.innerHeight / H);
+    const scale = fitScale();
     app.renderer.resize(Math.floor(W * scale), Math.floor(H * scale));
     view.root.scale.set(scale);
     app.stage.hitArea = app.screen;
+    CapyTile.pixelsPerPoint = scale * app.renderer.resolution;
+
+    // a janela mudou de tamanho: troca as figuras da capivara pelas do lado certo
+    const size = wantedCapySize();
+    if (size !== capySize) {
+      capySize = size;
+      void loadCapyTextures(size).then((set) => {
+        if (capySize !== size) return;
+        Object.assign(textures, set);
+        view.refreshCapys();
+      });
+    }
   };
   fit();
   window.addEventListener('resize', fit);
 
   app.ticker.add((ticker) => view.tick(ticker.deltaMS));
 
+  // a musica comeca no primeiro toque do jogador; antes disso o navegador nao deixa tocar
+  music.arm();
+  sfx.arm();
+
   // acesso para testes automaticos e depuracao no console
-  (window as unknown as { capivara: unknown }).capivara = { view };
+  (window as unknown as { capivara: unknown }).capivara = { view, app, capySize: () => capySize, music, sfx };
 }
 
 void start();

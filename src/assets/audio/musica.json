@@ -1,0 +1,50 @@
+{
+  "arquivo": "musica.m4a",
+  "formato": "AAC 128 kbps, 48000 Hz, estéreo",
+  "bytes": 1321972,
+  "sha256": "79960f6414d27b0c5c505458cff2d3ac702fa8b135da9341974554d0d50570d1",
+  "laco": {
+    "inicio_s": 0.5,
+    "fim_s": 80.490917,
+    "duracao_s": 79.990917,
+    "sobra_s": 0.5,
+    "amostras": 3839564,
+    "taxa_hz": 48000,
+    "nota": "Repetir entre inicio_s e fim_s (loopStart e loopEnd), não o arquivo inteiro; começar a tocar em inicio_s."
+  },
+  "ganho_db": -20,
+  "ganho": 0.1,
+  "ganho_nota": "Ganho da música com os efeitos em ganho 1,0. Escolhido pelo dono na página, depois de ouvir no computador, no fone e no celular.",
+  "musica": {
+    "bpm": 72,
+    "compasso": 4,
+    "compassos": 24,
+    "tom_medido": "C major",
+    "lufs": -21.0,
+    "pico_real_dbtp": -1.1
+  },
+  "mestre_sem_perda": "musica_laco.flac",
+  "origem": {
+    "laco": "1_marimba_kalimba",
+    "semente": 2026112401,
+    "versao": "B_grave_contido",
+    "passa_altas_hz": 50.0,
+    "prateleira_hz_db": [
+      200.0,
+      -6.0
+    ],
+    "ganho_db": 3.56,
+    "receitas": "audio/conceitos/musica/receitas.md"
+  },
+  "escolha": {
+    "data": "2026-11-22",
+    "conferido": [
+      "Fone (2026-11-22): o dono ouviu no computador e no fone de ouvido e disse que está igual nos dois; não relatou grave pesando nem cobrindo os efeitos.",
+      "Celular Android (2026-11-22): o dono abriu a página comparar.html no navegador do celular; tocou e a volta do laço não falhou. No mesmo relato ele passou a música de -10 para -20 dB."
+    ],
+    "pendente": [
+      "iPhone não foi testado: o teste do dono foi em Android. Falta confirmar num iPhone que o arquivo toca e que a volta do laço não falha (chave de silêncio desligada).",
+      "O teste foi no navegador do celular, não dentro do app empacotado (Capacitor): repetir lá quando existir uma versão instalável."
+    ]
+  }
+}

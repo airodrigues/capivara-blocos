@@ -1,0 +1,159 @@
+{
+  "formato": "WAV mono, 44,1 kHz, 16 bits; volume já igualado entre os sons",
+  "sons": [
+    {
+      "id": "pegar",
+      "arquivo": "pegar.wav",
+      "camada": "Toque",
+      "quando": "O dedo levanta a peça.",
+      "ms": 140,
+      "bytes": 12392,
+      "origem": "audio/conceitos/pegar_5_fuip.wav"
+    },
+    {
+      "id": "encaixar",
+      "arquivo": "encaixar.wav",
+      "camada": "Toque",
+      "quando": "A peça entra no tabuleiro.",
+      "ms": 260,
+      "bytes": 22976,
+      "origem": "audio/conceitos/encaixar_5_fofo.wav"
+    },
+    {
+      "id": "invalido",
+      "arquivo": "invalido.wav",
+      "camada": "Toque",
+      "quando": "A peça é solta onde não cabe e volta para a bandeja.",
+      "ms": 240,
+      "bytes": 21212,
+      "origem": "audio/conceitos/rodada2/invalido_2_tu_tum.wav"
+    },
+    {
+      "id": "botao",
+      "arquivo": "botao.wav",
+      "camada": "Toque",
+      "quando": "Toque em qualquer botão de menu.",
+      "ms": 160,
+      "bytes": 14156,
+      "origem": "audio/conceitos/rodada2/botao_1_madeira.wav"
+    },
+    {
+      "id": "capi_suspiro",
+      "arquivo": "capi_suspiro.wav",
+      "camada": "Capivara",
+      "quando": "Suspiro de relaxamento. Já sai 4 dB mais baixo que os outros.",
+      "ms": 836,
+      "bytes": 73756,
+      "origem": "audio/conceitos/rodada2/suspiro_3_ronrom.wav"
+    },
+    {
+      "id": "capi_guincho",
+      "arquivo": "capi_guincho.wav",
+      "camada": "Capivara",
+      "quando": "Guincho curto de susto.",
+      "ms": 150,
+      "bytes": 13274,
+      "origem": "audio/conceitos/rodada2/guincho_1_uip.wav"
+    },
+    {
+      "id": "respingo",
+      "arquivo": "respingo.wav",
+      "camada": "Capivara",
+      "quando": "Junto com as bolinhas brancas, quando uma fileira é limpa.",
+      "ms": 429,
+      "bytes": 37876,
+      "origem": "audio/conceitos/rodada2/respingo_4_sacudida.wav"
+    },
+    {
+      "id": "combo_marimba",
+      "arquivo": "combo_marimba.wav",
+      "camada": "Combo",
+      "quando": "Amostra única em dó 5; o jogo muda a velocidade para tocar as outras notas.",
+      "ms": 750,
+      "bytes": 66194,
+      "origem": "audio/conceitos/rodada2/combo_4_madeira_e_sino.wav"
+    },
+    {
+      "id": "laranjinha",
+      "arquivo": "laranjinha.wav",
+      "camada": "Recompensa",
+      "quando": "Uma laranjinha coletada; pode tocar várias vezes na mesma limpeza.",
+      "ms": 280,
+      "bytes": 24740,
+      "origem": "audio/conceitos/rodada2/laranjinha_1_duas_madeiras.wav"
+    },
+    {
+      "id": "amigo_novo",
+      "arquivo": "amigo_novo.wav",
+      "camada": "Recompensa",
+      "quando": "Um bicho novo entra no álbum.",
+      "ms": 1550,
+      "bytes": 136754,
+      "origem": "audio/conceitos/rodada2/amigo_2_ola_kalimba.wav"
+    },
+    {
+      "id": "fim_partida",
+      "arquivo": "fim_partida.wav",
+      "camada": "Recompensa",
+      "quando": "Nenhuma peça cabe mais.",
+      "ms": 1500,
+      "bytes": 132344,
+      "origem": "audio/conceitos/rodada2/fim_4_ralo.wav"
+    },
+    {
+      "id": "recorde",
+      "arquivo": "recorde.wav",
+      "camada": "Recompensa",
+      "quando": "Recorde batido.",
+      "ms": 2100,
+      "bytes": 185264,
+      "origem": "audio/conceitos/rodada2/recorde_1_escada_acorde.wav"
+    },
+    {
+      "id": "arrastar_tique",
+      "arquivo": "arrastar_tique.wav",
+      "camada": "Extra (fora da lista do plano)",
+      "quando": "Um tique a cada casa que a peça cruza. Já sai 6 dB mais baixo que os outros.",
+      "ms": 35,
+      "bytes": 3132,
+      "origem": "audio/conceitos/arrastar_3_tique_vinil.wav"
+    }
+  ],
+  "combo": {
+    "amostra": "combo_marimba",
+    "semitons": [
+      0,
+      2,
+      4,
+      7,
+      9,
+      12
+    ],
+    "velocidade": [
+      1.0,
+      1.1225,
+      1.2599,
+      1.4983,
+      1.6818,
+      2.0
+    ],
+    "nota": "6 notas (dó, ré, mi, sol, lá, dó): velocidade de reprodução = 2^(semitons/12)"
+  },
+  "eliminar": {
+    "amostra": "combo_marimba",
+    "semitons": [
+      0,
+      4,
+      7,
+      12
+    ],
+    "intervalo_s": 0.075,
+    "ganho": [
+      0.8,
+      0.8,
+      0.8,
+      1.0
+    ],
+    "nota": "Sem arquivo próprio: quatro disparos da amostra do combo (dó, mi, sol, dó), um a cada intervalo_s. Para o arpejo subir com o combo, some os semitons do nível aos do arpejo."
+  }
+}

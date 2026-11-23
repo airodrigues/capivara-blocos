@@ -19,9 +19,15 @@ export const DRAG_LIFT = 60;
 export const SCORE_POS = { x: 195, y: 110 };
 export const RECORD_POS = { x: 195, y: 146 };
 export const ORANGE_COUNTER = { x: 302, y: 56, w: 76, h: 32 };
-export const RESTART_BUTTON = { x: 12, y: 56, w: 32, h: 32 };
+/** Botao de configuracoes: abre o painel com as chaves de som e o recomecar partida. */
+export const SETTINGS_BUTTON = { x: 12, y: 56, w: 32, h: 32 };
 export const HELP_BUTTON = { x: 52, y: 56, w: 32, h: 32 };
 export const CAPTION_POS = { x: 195, y: 208 };
+
+/** Topo da cabeca da capivara, em fracao da celula (de arte/capivara/capivara_medidas.json). Apoio da laranja. */
+export const HEAD_ANCHOR = { x: 0.3841, y: 0.3802 };
+/** Centro da laranja desenhada sobre a cabeca, em pontos dentro da celula. */
+export const ORANGE_CENTER = { x: HEAD_ANCHOR.x * CELL, y: HEAD_ANCHOR.y * CELL - 4 };
 
 export const TONE_NAMES = ['areia', 'caramelo', 'canela', 'castanho'] as const;
 export type Pose = 'parada' | 'relax' | 'susto' | 'dormindo';
