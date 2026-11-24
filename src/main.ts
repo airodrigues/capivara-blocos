@@ -8,6 +8,7 @@ import { CapyTile } from './ui/capyTile';
 import { GameView } from './ui/gameView';
 import { ShopScreen } from './ui/lojaScreen';
 import { CELL, COLORS, H, W } from './ui/layout';
+import { ligarVersao } from './ui/versao';
 
 async function start(): Promise<void> {
   const host = document.getElementById('jogo')!;
@@ -76,6 +77,9 @@ async function start(): Promise<void> {
   // a musica comeca no primeiro toque do jogador; antes disso o navegador nao deixa tocar
   music.arm();
   sfx.arm();
+
+  // o jogo publicado instala como app no Android e recarrega sozinho quando sai um deploy novo (ver ui/versao.ts)
+  if (import.meta.env.MODE === 'publicado') ligarVersao(import.meta.env.VITE_VERSAO as string);
 
   // acesso para testes automaticos e depuracao no console
   (window as unknown as { capivara: unknown }).capivara = { view, app, capySize: () => capySize, music, sfx, album, shop };

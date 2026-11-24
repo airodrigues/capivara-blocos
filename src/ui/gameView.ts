@@ -2524,6 +2524,15 @@ export class GameView {
     closeText.position.set(195, 538 + grow);
 
     this.overlay.addChild(restart, restartText, close, closeText);
+
+    // no jogo publicado, a versao em letra pequena no rodape: mostra que um deploy novo chegou e o testador a cita
+    // ao relatar um erro (ver ui/versao.ts)
+    if (import.meta.env.MODE === 'publicado') {
+      const version = label(`versão ${import.meta.env.VITE_VERSAO as string}`, 11, COLORS.inkSoft, '600');
+      version.position.set(195, 572 + grow);
+      this.overlay.addChild(version);
+    }
+
     this.overlay.alpha = 0;
     this.tweens.add(200, (p) => (this.overlay.alpha = p));
   }
