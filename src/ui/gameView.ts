@@ -100,41 +100,23 @@ const TRAY_SLOT = 112;
 const SWAP_CONFIRM_MS = 3000;
 /** De onde parte a cascata do reviver: o meio do tabuleiro, em casas. */
 const BOARD_CENTER = { col: (SIZE - 1) / 2, row: (SIZE - 1) / 2 };
+/** Lado dos icones de vinil nos botoes de 32 pontos do topo. */
+const HUD_ICON = 25;
+/** Os icones antes do texto dos botoes de painel (ver `panelButton`). */
+const PANEL_BUTTON_ICONS: Record<string, string> = { Fechar: 'fechar', Compartilhar: 'compartilhar', 'Fazer o Banho do Dia': 'banho', 'Continuar o Banho do Dia': 'banho' };
+/** Os icones das chaves do painel de configuracoes. */
+const SWITCH_ICONS: Record<string, string> = { 'Música': 'musica', Efeitos: 'efeitos' };
+
+/** O verde da barra de missao cumprida. */
 const LEAF = 0x5e9e3a;
-
-/** A laranjinha dos precos: uma bolinha com a folha. `body` muda quando ela fica sobre fundo laranja. */
-function coin(g: Graphics, x: number, y: number, r: number, body: number = COLORS.orange): void {
-  g.circle(x, y, r).fill(body);
-  g.ellipse(x + r * 0.55, y - r * 0.85, r * 0.45, r * 0.23).fill(LEAF);
-}
-
-/** Duas setas em roda, o desenho da troca de bandeja, com o meio em (x, y). */
-function swapArrows(g: Graphics, x: number, y: number, r: number, color: number): void {
-  for (const start of [-2.75, -2.75 + Math.PI]) {
-    const end = start + 2.2;
-    g.moveTo(x + Math.cos(start) * r, y + Math.sin(start) * r).arc(x, y, r, start, end).stroke({ width: 2.4, color, cap: 'round' });
-    // a ponta da seta, virada para onde o arco anda
-    const px = x + Math.cos(end) * r;
-    const py = y + Math.sin(end) * r;
-    const tx = -Math.sin(end);
-    const ty = Math.cos(end);
-    const nx = Math.cos(end);
-    const ny = Math.sin(end);
-    g.poly([px + tx * 4.6, py + ty * 4.6, px + nx * 3.6 - tx * 1.2, py + ny * 3.6 - ty * 1.2, px - nx * 3.6 - tx * 1.2, py - ny * 3.6 - ty * 1.2]).fill(color);
-  }
-}
-
-/** Um chuveiro com tres fios de agua, o desenho da chuveirada, com o meio em (x, y). */
-function showerHead(g: Graphics, x: number, y: number, color: number): void {
-  g.rect(x - 1.3, y - 10, 2.6, 3.5).fill(color);
-  g.moveTo(x - 7.5, y - 0.5).arc(x, y - 0.5, 7.5, Math.PI, 0).closePath().fill(color);
-  for (const dx of [-4.6, 0, 4.6]) g.moveTo(x + dx, y + 3).lineTo(x + dx * 1.3, y + 8).stroke({ width: 2.2, color, cap: 'round' });
-}
 
 /** As partes de uma pilula de ajuda (ver `paintPill`). */
 interface HelpPill {
   back: Graphics;
   art: Graphics;
+  /** O icone de vinil da ajuda e a laranjinha do preco (ver `GameView.icon`). */
+  icon: Sprite;
+  coin: Sprite;
   name: Text;
   price: Text;
 }
@@ -352,6 +334,8 @@ export class GameView {
   private swapButton = new Container();
   private swapBack = new Graphics();
   private swapArt = new Graphics();
+  private swapIcon = new Sprite();
+  private swapCoin = new Sprite();
   private swapLabel = label('Trocar', 15, COLORS.ink, '700');
   private swapPrice = label('', 14, COLORS.ink, '700');
   /** O primeiro toque na troca pede confirmacao ate este instante do relogio; zero quando nao ha pedido. */
@@ -360,6 +344,8 @@ export class GameView {
   private showerButton = new Container();
   private showerBack = new Graphics();
   private showerArt = new Graphics();
+  private showerIcon = new Sprite();
+  private showerCoin = new Sprite();
   private showerLabel = label('Chuveirada', 15, COLORS.ink, '700');
   private showerPrice = label('', 14, COLORS.ink, '700');
   /** A mira da chuveirada esta ligada: o proximo toque no banho escolhe a area. */
@@ -615,6 +601,33 @@ export class GameView {
     for (const row of this.tiles) for (const tile of row) this.tileLayer.addChild(tile);
   }
 
+  /** Um icone de vinil (`icone_{nome}`) com `size` pontos de lado, centrado na posicao; nao recebe toque. */
+  private icon(name: string, size: number): Sprite {
+    const s = new Sprite();
+    this.iconInto(s, name, size);
+    return s;
+  }
+
+  /** Poe o icone `name` num Sprite que ja existe (os das pilulas sao criados antes das texturas). */
+  private iconInto(s: Sprite, name: string, size: number): void {
+    s.texture = this.tex[`icone_${name}`];
+    s.anchor.set(0.5);
+    s.width = s.height = size;
+    s.eventMode = 'none';
+  }
+
+  /** O icone antes do texto de um botao de painel: o par fica centrado onde o texto estava. */
+  private buttonIcon(name: string, text: Text): Sprite {
+    const size = 20;
+    const icon = this.icon(name, size);
+    const gap = 6;
+    const total = size + gap + text.width;
+    const left = text.x - total / 2;
+    icon.position.set(left + size / 2, text.y);
+    text.x = left + size + gap + text.width / 2;
+    return icon;
+  }
+
   private buildHud(): void {
     this.scoreText.position.set(SCORE_POS.x, SCORE_POS.y);
     this.recordText.position.set(RECORD_POS.x, RECORD_POS.y);
@@ -623,9 +636,9 @@ export class GameView {
 
     const pill = this.orangePill;
     pill.roundRect(ORANGE_COUNTER.x, ORANGE_COUNTER.y, ORANGE_COUNTER.w, ORANGE_COUNTER.h, 16).fill(COLORS.white);
-    pill.circle(ORANGE_COUNTER.x + 18, ORANGE_COUNTER.y + 16, 9).fill(COLORS.orange);
-    pill.ellipse(ORANGE_COUNTER.x + 23, ORANGE_COUNTER.y + 8, 4, 2).fill(LEAF);
     pill.eventMode = 'none';
+    const pillOrange = this.icon('laranjinha', 23);
+    pillOrange.position.set(ORANGE_COUNTER.x + 18, ORANGE_COUNTER.y + 16);
     this.orangeText.position.set(ORANGE_COUNTER.x + 50, ORANGE_COUNTER.y + 16);
 
     const settings = new Graphics();
@@ -634,18 +647,9 @@ export class GameView {
     settings.cursor = 'pointer';
     settings.hitArea = new Rectangle(SETTINGS_BUTTON.x - 6, SETTINGS_BUTTON.y - 6, SETTINGS_BUTTON.w + 12, SETTINGS_BUTTON.h + 12);
     settings.on('pointertap', () => this.showSettings());
-    // engrenagem desenhada: um simbolo de texto mudaria de cara de um aparelho para outro
-    const gx = SETTINGS_BUTTON.x + SETTINGS_BUTTON.w / 2;
-    const gy = SETTINGS_BUTTON.y + SETTINGS_BUTTON.h / 2;
-    const gear: number[] = [];
-    for (let tooth = 0; tooth < 8; tooth++) {
-      const a = (tooth * Math.PI) / 4;
-      for (const [da, r] of [[-0.3, 7], [-0.17, 10], [0.17, 10], [0.3, 7]]) gear.push(gx + Math.cos(a + da) * r, gy + Math.sin(a + da) * r);
-    }
-    const settingsIcon = new Graphics();
-    settingsIcon.poly(gear).fill(COLORS.ink);
-    settingsIcon.circle(gx, gy, 3.2).fill(COLORS.white);
-    settingsIcon.eventMode = 'none';
+    // os icones dos botoes sao os de vinil do ChatGPT (escolha do dono, 24/11/2026; ver ferramentas/exportar_icones.py)
+    const settingsIcon = this.icon('config', HUD_ICON);
+    settingsIcon.position.set(SETTINGS_BUTTON.x + SETTINGS_BUTTON.w / 2, SETTINGS_BUTTON.y + SETTINGS_BUTTON.h / 2);
 
     const help = new Graphics();
     help.roundRect(HELP_BUTTON.x, HELP_BUTTON.y, HELP_BUTTON.w, HELP_BUTTON.h, 10).fill(COLORS.white);
@@ -653,17 +657,15 @@ export class GameView {
     help.cursor = 'pointer';
     help.hitArea = new Rectangle(HELP_BUTTON.x - 2, HELP_BUTTON.y - 6, HELP_BUTTON.w + 8, HELP_BUTTON.h + 12);
     help.on('pointertap', () => this.showHelp());
-    const helpIcon = label('?', 20, COLORS.ink, '700');
+    const helpIcon = this.icon('ajuda', HUD_ICON);
     helpIcon.position.set(HELP_BUTTON.x + HELP_BUTTON.w / 2, HELP_BUTTON.y + HELP_BUTTON.h / 2);
 
-    // album: uma pata desenhada. O botao gira em torno do meio dele, para pulsar quando chega um amigo
+    // album: a pata. O botao gira em torno do meio dele, para pulsar quando chega um amigo
     const album = this.albumButton;
     album.position.set(ALBUM_BUTTON.x + ALBUM_BUTTON.w / 2, ALBUM_BUTTON.y + ALBUM_BUTTON.h / 2);
     const paw = new Graphics();
     paw.roundRect(-ALBUM_BUTTON.w / 2, -ALBUM_BUTTON.h / 2, ALBUM_BUTTON.w, ALBUM_BUTTON.h, 10).fill(COLORS.white);
-    paw.ellipse(0, 4.5, 6.6, 5.2).fill(COLORS.ink);
-    for (const [x, y] of [[-7.6, -1.8], [-2.8, -6.4], [2.8, -6.4], [7.6, -1.8]]) paw.ellipse(x, y, 2.3, 2.9).fill(COLORS.ink);
-    album.addChild(paw);
+    album.addChild(paw, this.icon('album', HUD_ICON));
     album.eventMode = 'static';
     album.cursor = 'pointer';
     album.hitArea = new Rectangle(-ALBUM_BUTTON.w / 2 - 2, -ALBUM_BUTTON.h / 2 - 6, ALBUM_BUTTON.w + 8, ALBUM_BUTTON.h + 12);
@@ -671,16 +673,12 @@ export class GameView {
     // o plano pede que o album so apareca depois da primeira partida; o primeiro amigo coletado tambem o traz
     album.visible = this.album.length > 0 || storageGet(ALBUM_OPEN_KEY) === '1';
 
-    // loja ("Meu bando"): um chapeu desenhado, com a fita laranja (uma sacola deste tamanho parecia um cadeado).
-    // So aparece depois da primeira partida
+    // loja ("Meu bando"): o chapeu (uma sacola deste tamanho parecia um cadeado). So aparece depois da primeira partida
     const shop = this.shopButton;
     shop.position.set(SHOP_BUTTON.x + SHOP_BUTTON.w / 2, SHOP_BUTTON.y + SHOP_BUTTON.h / 2);
     const hat = new Graphics();
     hat.roundRect(-SHOP_BUTTON.w / 2, -SHOP_BUTTON.h / 2, SHOP_BUTTON.w, SHOP_BUTTON.h, 10).fill(COLORS.white);
-    hat.ellipse(0, 5, 10.5, 3.4).fill(COLORS.ink);
-    hat.roundRect(-6, -7.5, 12, 12, 5).fill(COLORS.ink);
-    hat.rect(-6, 0.2, 12, 2.6).fill(COLORS.orange);
-    shop.addChild(hat);
+    shop.addChild(hat, this.icon('loja', HUD_ICON));
     shop.eventMode = 'static';
     shop.cursor = 'pointer';
     shop.hitArea = new Rectangle(-SHOP_BUTTON.w / 2 - 2, -SHOP_BUTTON.h / 2 - 6, SHOP_BUTTON.w + 8, SHOP_BUTTON.h + 12);
@@ -693,7 +691,9 @@ export class GameView {
     missions.position.set(MISSION_BUTTON.x + MISSION_BUTTON.w / 2, MISSION_BUTTON.y + MISSION_BUTTON.h / 2);
     const missionBack = new Graphics();
     missionBack.roundRect(-MISSION_BUTTON.w / 2, -MISSION_BUTTON.h / 2, MISSION_BUTTON.w, MISSION_BUTTON.h, 10).fill(COLORS.white);
-    missions.addChild(missionBack, this.missionIcon);
+    const missionArt = this.icon('missoes', HUD_ICON - 2);
+    missionArt.position.set(0, -2);
+    missions.addChild(missionBack, missionArt, this.missionIcon);
     missions.eventMode = 'static';
     missions.cursor = 'pointer';
     missions.hitArea = new Rectangle(-MISSION_BUTTON.w / 2 - 2, -MISSION_BUTTON.h / 2 - 6, MISSION_BUTTON.w + 8, MISSION_BUTTON.h + 12);
@@ -703,7 +703,7 @@ export class GameView {
     // `refreshBanhoButton`). Aparece junto com a loja e some na jogada guiada; durante o Banho fica laranja
     const banho = this.banhoButton;
     banho.position.set(BANHO_BUTTON.x + BANHO_BUTTON.w / 2, BANHO_BUTTON.y + BANHO_BUTTON.h / 2);
-    banho.addChild(this.banhoBack, this.banhoIcon);
+    banho.addChild(this.banhoBack, this.icon('banho', HUD_ICON), this.banhoIcon);
     banho.eventMode = 'static';
     banho.cursor = 'pointer';
     banho.hitArea = new Rectangle(-BANHO_BUTTON.w / 2 - 2, -BANHO_BUTTON.h / 2 - 6, BANHO_BUTTON.w + 8, BANHO_BUTTON.h + 12);
@@ -716,7 +716,9 @@ export class GameView {
     swap.position.set(SWAP_BUTTON.x + SWAP_BUTTON.w / 2, SWAP_BUTTON.y + SWAP_BUTTON.h / 2);
     this.swapLabel.anchor.set(0, 0.5);
     this.swapPrice.anchor.set(0, 0.5);
-    swap.addChild(this.swapBack, this.swapArt, this.swapLabel, this.swapPrice);
+    this.iconInto(this.swapIcon, 'troca', 20);
+    this.iconInto(this.swapCoin, 'laranjinha', 17);
+    swap.addChild(this.swapBack, this.swapArt, this.swapIcon, this.swapCoin, this.swapLabel, this.swapPrice);
     swap.eventMode = 'static';
     swap.cursor = 'pointer';
     swap.hitArea = new Rectangle(-SWAP_BUTTON.w / 2 - 4, -SWAP_BUTTON.h / 2 - 4, SWAP_BUTTON.w + 8, SWAP_BUTTON.h + 8);
@@ -727,13 +729,15 @@ export class GameView {
     shower.position.set(SHOWER_BUTTON.x + SHOWER_BUTTON.w / 2, SHOWER_BUTTON.y + SHOWER_BUTTON.h / 2);
     this.showerLabel.anchor.set(0, 0.5);
     this.showerPrice.anchor.set(0, 0.5);
-    shower.addChild(this.showerBack, this.showerArt, this.showerLabel, this.showerPrice);
+    this.iconInto(this.showerIcon, 'chuveirada', 20);
+    this.iconInto(this.showerCoin, 'laranjinha', 17);
+    shower.addChild(this.showerBack, this.showerArt, this.showerIcon, this.showerCoin, this.showerLabel, this.showerPrice);
     shower.eventMode = 'static';
     shower.cursor = 'pointer';
     shower.hitArea = new Rectangle(-SHOWER_BUTTON.w / 2 - 4, -SHOWER_BUTTON.h / 2 - 4, SHOWER_BUTTON.w + 8, SHOWER_BUTTON.h + 8);
     shower.on('pointertap', () => this.tapShower());
 
-    this.root.addChild(this.scoreText, this.recordText, this.comboText, pill, this.orangeText, settings, settingsIcon, help, helpIcon, album, shop, missions, banho, this.banhoNote, swap, shower);
+    this.root.addChild(this.scoreText, this.recordText, this.comboText, pill, pillOrange, this.orangeText, settings, settingsIcon, help, helpIcon, album, shop, missions, banho, this.banhoNote, swap, shower);
   }
 
   private buildHints(): void {
@@ -1639,18 +1643,14 @@ export class GameView {
     this.flyOrange(x, y - 8, delay + 220, MISSION_REWARD);
   }
 
-  /** O desenho do botao: tres linhas, com o quadradinho cheio em cada missao ja cumprida hoje. */
+  /** O progresso do dia embaixo do icone das missoes: um pontinho por missao, laranja quando ja foi cumprida hoje. */
   private drawMissionIcon(): void {
     const g = this.missionIcon;
     g.clear();
     this.missions.missions.forEach((mission, i) => {
-      const y = -7 + i * 7;
-      if (mission.paid) {
-        g.roundRect(-10, y - 2.6, 5.2, 5.2, 1.4).fill(COLORS.orange);
-      } else {
-        g.roundRect(-9.6, y - 2.2, 4.4, 4.4, 1.2).stroke({ width: 1.3, color: COLORS.ink });
-      }
-      g.moveTo(-1.6, y).lineTo(9.5, y).stroke({ width: 2.2, color: mission.paid ? COLORS.inkSoft : COLORS.ink, cap: 'round' });
+      const x = (i - 1) * 6;
+      if (mission.paid) g.circle(x, 12.2, 2.3).fill(COLORS.orange);
+      else g.circle(x, 12.2, 1.9).stroke({ width: 1, color: COLORS.inkSoft });
     });
   }
 
@@ -1676,9 +1676,8 @@ export class GameView {
     // quanto cada missao vale, uma vez so para as tres
     const worth = label(`${MISSION_REWARD} laranjinhas cada`, 14, COLORS.inkSoft, '700');
     worth.position.set(195 + 10, 303);
-    const worthIcon = new Graphics();
-    coin(worthIcon, worth.x - worth.width / 2 - 12, 303, 7);
-    worthIcon.eventMode = 'none';
+    const worthIcon = this.icon('laranjinha', 17);
+    worthIcon.position.set(worth.x - worth.width / 2 - 12, 303);
     this.overlay.addChild(dim, panel, title, worth, worthIcon);
 
     const rows = new Graphics();
@@ -1720,7 +1719,7 @@ export class GameView {
     const closeText = label('Fechar', 18, COLORS.white, '700');
     closeText.position.set(195, 594);
 
-    this.overlay.addChild(note, close, closeText);
+    this.overlay.addChild(note, close, closeText, this.buttonIcon('fechar', closeText));
     this.overlay.alpha = 0;
     this.tweens.add(200, (p) => (this.overlay.alpha = p));
   }
@@ -1746,18 +1745,14 @@ export class GameView {
     button.visible = this.shopButton.visible && this.tutorial === null;
     this.banhoNote.visible = this.inBanho;
     const on = this.inBanho;
-    const ink = on ? COLORS.white : COLORS.ink;
     this.banhoBack.clear().roundRect(-BANHO_BUTTON.w / 2, -BANHO_BUTTON.h / 2, BANHO_BUTTON.w, BANHO_BUTTON.h, 10).fill(on ? COLORS.orange : COLORS.white);
-    // a gota: um circulo com a ponta para cima, e um brilho
+    // a gota e o icone de vinil; aqui so o pontinho laranja enquanto o de hoje nao foi jogado ate o fim
     const g = this.banhoIcon.clear();
-    g.poly([0, -10.5, 6.2, -1.2, -6.2, -1.2]).fill(ink);
-    g.circle(0, 2.6, 6.9).fill(ink);
-    g.ellipse(-2.6, 3.2, 1.5, 2.4).fill(on ? COLORS.orange : COLORS.white);
     if (!on && !this.banhoDoneToday) g.circle(BANHO_BUTTON.w / 2 - 3, -BANHO_BUTTON.h / 2 + 3, 5).fill(COLORS.orange).stroke({ width: 1.5, color: COLORS.white });
   }
 
   /** Um botao de painel: cheio (laranja) ou so com o contorno. */
-  private panelButton(y: number, text: string, primary: boolean, onTap: () => void): [Graphics, Text] {
+  private panelButton(y: number, text: string, primary: boolean, onTap: () => void): [Graphics, Text, ...Sprite[]] {
     const h = primary ? 48 : 44;
     const button = new Graphics();
     button.roundRect(95, y, 200, h, h / 2).fill(primary ? COLORS.orange : COLORS.white);
@@ -1770,7 +1765,8 @@ export class GameView {
     });
     const caption = label(text, primary ? 18 : 16, primary ? COLORS.white : COLORS.ink, '700');
     caption.position.set(195, y + h / 2);
-    return [button, caption];
+    const art = PANEL_BUTTON_ICONS[text];
+    return art ? [button, caption, this.buttonIcon(art, caption)] : [button, caption];
   }
 
   /** O fundo escuro e o painel branco, com o titulo. */
@@ -1787,12 +1783,11 @@ export class GameView {
   }
 
   /** Uma linha com a laranjinha antes do texto, centrada em (195, y). */
-  private orangeLine(text: string, y: number, size = 15): [Text, Graphics] {
+  private orangeLine(text: string, y: number, size = 15): [Text, Sprite] {
     const line = label(text, size, COLORS.ink, '700');
     line.position.set(195 + 11, y);
-    const icon = new Graphics();
-    coin(icon, line.x - line.width / 2 - 13, y, 7);
-    icon.eventMode = 'none';
+    const icon = this.icon('laranjinha', 17);
+    icon.position.set(line.x - line.width / 2 - 13, y);
     return [line, icon];
   }
 
@@ -1899,7 +1894,7 @@ export class GameView {
    * O convite do painel de fim do Classico, enquanto o Banho de hoje nao foi jogado ate o fim: comecar o de hoje ou
    * continuar o guardado. Fica embaixo do "Jogar de novo", que nao sai do lugar. Null quando nao ha convite.
    */
-  private banhoInvite(): [Graphics, Text] | null {
+  private banhoInvite(): [Graphics, Text, ...Sprite[]] | null {
     if (this.tutorial !== null || !this.shopButton.visible) return null;
     const saved = parseBanhoGame(storageGet(BANHO_GAME_KEY)) !== null;
     if (!saved && this.banhoDoneToday) return null;
@@ -2112,8 +2107,8 @@ export class GameView {
   }
 
   /** O botao "Compartilhar" do cartao. Sem o menu do sistema a imagem e baixada, e o botao diz "Imagem salva". */
-  private shareButton(y: number): [Graphics, Text] {
-    const [button, caption] = this.panelButton(y, 'Compartilhar', true, () => {
+  private shareButton(y: number): [Graphics, Text, ...Sprite[]] {
+    const [button, caption, ...icon] = this.panelButton(y, 'Compartilhar', true, () => {
       const card = this.card;
       if (!card || this.sharing) return;
       this.sharing = true;
@@ -2123,8 +2118,12 @@ export class GameView {
             this.medicao.registrar('compartilhar', { resultado: SHARE_RESULTS[outcome] });
             if (outcome !== 'saved' || caption.destroyed) return;
             caption.text = 'Imagem salva';
+            // o texto muda de largura: o icone de compartilhar sai ate o texto voltar
+            for (const s of icon) s.visible = false;
             this.tweens.after(2000, () => {
-              if (!caption.destroyed) caption.text = 'Compartilhar';
+              if (caption.destroyed) return;
+              caption.text = 'Compartilhar';
+              for (const s of icon) s.visible = true;
             });
           })
           .catch(() => {})
@@ -2133,7 +2132,7 @@ export class GameView {
       if (this.cardBlob) void share(this.cardBlob);
       else drawBanhoCard(card).then(share, () => (this.sharing = false));
     });
-    return [button, caption];
+    return [button, caption, ...icon];
   }
 
   // ---------- ajudas pagas com laranjinhas ----------
@@ -2177,7 +2176,7 @@ export class GameView {
    * `price` somem a laranjinha e o preco.
    */
   private paintPill(
-    pill: HelpPill, box: { w: number; h: number }, icon: (g: Graphics, x: number, y: number, color: number) => void,
+    pill: HelpPill, box: { w: number; h: number },
     name: string, showName: boolean, price: string | null, lit: boolean,
   ): void {
     const ink = lit ? COLORS.white : COLORS.ink;
@@ -2193,7 +2192,9 @@ export class GameView {
     let x = -total / 2;
     pill.back.clear().roundRect(-box.w / 2, -box.h / 2, box.w, box.h, box.h / 2).fill(lit ? COLORS.orange : COLORS.white);
     pill.art.clear();
-    icon(pill.art, x + 10, 0, ink);
+    // na pilula laranja o icone e a laranjinha ganham um disco branco, para nao sumirem no fundo
+    if (lit) pill.art.circle(x + 10, 0, 11.5).fill(COLORS.white);
+    pill.icon.position.set(x + 10, 0);
     x += 20;
     if (nameW > 0) {
       pill.name.position.set(x + 7, 0);
@@ -2201,9 +2202,11 @@ export class GameView {
     }
     if (price !== null) {
       x += nameW > 0 ? 14 : 9;
-      coin(pill.art, x + 7, 1, 7, lit ? COLORS.white : COLORS.orange);
+      if (lit) pill.art.circle(x + 7, 0, 9.5).fill(COLORS.white);
+      pill.coin.position.set(x + 7, 0);
       pill.price.position.set(x + 19, 0);
     }
+    pill.coin.visible = price !== null;
   }
 
   /**
@@ -2217,8 +2220,7 @@ export class GameView {
     const missing = missingForHelp(this.wallet, 'troca');
     const armed = this.swapArmedUntil > 0 && missing === 0;
     this.paintPill(
-      { back: this.swapBack, art: this.swapArt, name: this.swapLabel, price: this.swapPrice }, SWAP_BUTTON,
-      (g, x, y, color) => swapArrows(g, x, y, 6.5, color),
+      { back: this.swapBack, art: this.swapArt, icon: this.swapIcon, coin: this.swapCoin, name: this.swapLabel, price: this.swapPrice }, SWAP_BUTTON,
       armed ? 'Trocar?' : 'Trocar', missing === 0, missing > 0 ? `faltam ${fmt(missing)}` : fmt(HELP_PRICES.troca), armed,
     );
     button.alpha = missing > 0 ? 0.55 : 1;
@@ -2235,8 +2237,8 @@ export class GameView {
     const missing = missingForHelp(this.wallet, 'chuveirada');
     const price = this.aiming ? null : missing > 0 ? `faltam ${fmt(missing)}` : fmt(HELP_PRICES.chuveirada);
     this.paintPill(
-      { back: this.showerBack, art: this.showerArt, name: this.showerLabel, price: this.showerPrice }, SHOWER_BUTTON,
-      showerHead, this.aiming ? 'Cancelar' : 'Chuveirada', this.aiming || missing === 0, price, this.aiming,
+      { back: this.showerBack, art: this.showerArt, icon: this.showerIcon, coin: this.showerCoin, name: this.showerLabel, price: this.showerPrice }, SHOWER_BUTTON,
+      this.aiming ? 'Cancelar' : 'Chuveirada', this.aiming || missing === 0, price, this.aiming,
     );
     button.alpha = missing > 0 && !this.aiming ? 0.55 : 1;
   }
@@ -2548,9 +2550,8 @@ export class GameView {
     // as laranjinhas desta partida, que ja estao na carteira
     const earned = label(`+${fmt(this.game.oranges)} nesta partida`, 15, COLORS.ink, '700');
     earned.position.set(195 + 11, 439 - up);
-    const earnedIcon = new Graphics();
-    coin(earnedIcon, earned.x - earned.width / 2 - 13, 439 - up, 7);
-    earnedIcon.eventMode = 'none';
+    const earnedIcon = this.icon('laranjinha', 17);
+    earnedIcon.position.set(earned.x - earned.width / 2 - 13, 439 - up);
     // com o reviver ao alcance da carteira ele e o botao cheio, e "Jogar de novo" fica so com o contorno
     const primaryRevive = offer && missing === 0;
     const button = new Graphics();
@@ -2587,14 +2588,20 @@ export class GameView {
     name.anchor.set(0, 0.5);
     const price = label(can ? fmt(HELP_PRICES.reviver) : `faltam ${fmt(missing)}`, 15, ink, '700');
     price.anchor.set(0, 0.5);
-    let x = -(name.width + 14 + 16 + 5 + price.width) / 2;
+    // o coracao do reviver antes do nome; a laranjinha antes do preco, num disco branco no botao laranja
+    let x = -(22 + 6 + name.width + 14 + 18 + 5 + price.width) / 2;
+    const heart = this.icon('reviver', 22);
+    heart.position.set(x + 11, 0);
+    x += 22 + 6;
     name.position.set(x, 0);
     x += name.width + 14;
     const art = new Graphics();
-    coin(art, x + 8, 1, 8, can ? COLORS.white : COLORS.orange);
-    x += 21;
+    if (can) art.circle(x + 9, 0, 10.5).fill(COLORS.white);
+    const orange = this.icon('laranjinha', 18);
+    orange.position.set(x + 9, 0);
+    x += 23;
     price.position.set(x, 0);
-    button.addChild(back, name, art, price);
+    button.addChild(back, art, heart, name, orange, price);
     button.alpha = can ? 1 : 0.6;
     button.eventMode = 'static';
     button.cursor = 'pointer';
@@ -2631,7 +2638,13 @@ export class GameView {
     panel.eventMode = 'none';
     const title = label('Configurações', 24, COLORS.ink, '700');
     title.position.set(195, 304 - grow);
-    this.overlay.addChild(dim, panel, title);
+    // o logo do ChatGPT por cima do painel
+    const logo = new Sprite(this.tex['logo']);
+    logo.anchor.set(0.5, 1);
+    logo.scale.set(230 / logo.texture.width);
+    logo.position.set(195, 262 - grow + 14);
+    logo.eventMode = 'none';
+    this.overlay.addChild(dim, panel, logo, title);
 
     const audio = this.audio;
     const switches: [string, () => boolean, (on: boolean) => void][] = audio
@@ -2646,6 +2659,13 @@ export class GameView {
       const text = label(name, 18, COLORS.ink, '700');
       text.anchor.set(0, 0.5);
       text.position.set(75, y);
+      const art = SWITCH_ICONS[name];
+      if (art) {
+        text.x = 105;
+        const icon = this.icon(art, 24);
+        icon.position.set(87, y);
+        this.overlay.addChild(icon);
+      }
       // a chave: trilho laranja com o botao a direita quando ligada, cinza com o botao a esquerda quando desligada
       const toggle = new Graphics();
       const draw = () => {
@@ -2692,7 +2712,7 @@ export class GameView {
     const closeText = label('Fechar', 18, COLORS.white, '700');
     closeText.position.set(195, 538 + grow);
 
-    this.overlay.addChild(restart, restartText, close, closeText);
+    this.overlay.addChild(restart, restartText, close, closeText, this.buttonIcon('fechar', closeText));
 
     // no jogo publicado e no app, a versao em letra pequena no rodape: mostra que um deploy novo chegou e o testador
     // a cita ao relatar um erro (ver ui/versao.ts)

@@ -29,18 +29,18 @@ export const FRIEND_TITLES: Record<Friend, string> = {
  * A figura do amigo ocupa a caixa inteira da capivara; e em torno deste ponto que ele cresce ao voar para o album.
  */
 export const FRIEND_CENTERS: Record<Friend, readonly [number, number]> = {
-  passaro: [0.4414, 0.2051],
-  tartaruga: [0.4701, 0.2852],
-  pato: [0.4837, 0.209],
-  sapo: [0.4499, 0.2292],
-  tucano: [0.3796, 0.2415],
-  arara: [0.4121, 0.2643],
-  joaninha: [0.4948, 0.2715],
-  borboleta: [0.4505, 0.2435],
-  colhereiro: [0.418, 0.2383],
-  caracol: [0.4538, 0.2181],
-  abelha: [0.4408, 0.2279],
-  jacare: [0.4505, 0.237],
+  passaro: [0.5273, 0.1243],
+  tartaruga: [0.556, 0.1732],
+  pato: [0.5697, 0.1309],
+  sapo: [0.5358, 0.1562],
+  tucano: [0.4655, 0.1784],
+  arara: [0.498, 0.1484],
+  joaninha: [0.5807, 0.1634],
+  borboleta: [0.5365, 0.1504],
+  colhereiro: [0.5039, 0.1543],
+  caracol: [0.5397, 0.1354],
+  abelha: [0.5267, 0.1556],
+  jacare: [0.5365, 0.1595],
 };
 
 /**

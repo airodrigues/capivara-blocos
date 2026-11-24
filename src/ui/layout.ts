@@ -39,9 +39,9 @@ export const SHOWER_BUTTON = { x: 201, y: 797, w: 177, h: 38 };
 export const CAPTION_POS = { x: 195, y: 208 };
 
 /** Topo da cabeca da capivara, em fracao da celula (de arte/capivara/capivara_medidas.json). Apoio dos acessorios. */
-export const HEAD_ANCHOR = { x: 0.3841, y: 0.3802 };
+export const HEAD_ANCHOR = { x: 0.4701, y: 0.2982 };
 /** Centro da laranjinha sobre a cabeca, em pontos dentro da celula (`centro_fracao` em arte/acessorios/acessorios_medidas.json). */
-export const ORANGE_CENTER = { x: 0.3932 * CELL, y: 0.2526 * CELL };
+export const ORANGE_CENTER = { x: 0.4792 * CELL, y: 0.1797 * CELL };
 
 export const TONE_NAMES = ['areia', 'caramelo', 'canela', 'castanho'] as const;
 export type Pose = 'parada' | 'relax' | 'susto' | 'dormindo';

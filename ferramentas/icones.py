@@ -3,7 +3,8 @@
 Uso (a partir da pasta do prototipo):
     python ferramentas/icones.py
 
-Le `../arte/capivara/capi_parada.png` (nao altera nada em arte/) e grava em `servidor/publico/icones/`:
+Le `../arte/app/icone_app.png` (o icone do ChatGPT, desde 24/11/2026; nao altera nada em arte/) e grava em `servidor/publico/icones/`.
+Antes, montava a capivara sobre a agua, a partir de `../arte/capivara/capi_parada.png`:
 - `icone-192.png` e `icone-512.png` (proposito "any"): a figura ocupa 80% do lado;
 - `icone-maskable-512.png` (proposito "maskable"): a figura ocupa 62% do lado, dentro do circulo seguro de 80% que
   o Android pode recortar (circulo, gota, quadrado arredondado);
@@ -21,6 +22,7 @@ from exportar_figuras import reduzir
 
 AQUI = Path(__file__).resolve().parent.parent
 ORIGEM = AQUI.parent / "arte" / "capivara" / "capi_parada.png"
+ICONE_PRONTO = AQUI.parent / "arte" / "app" / "icone_app.png"
 SAIDA = AQUI / "servidor" / "publico" / "icones"
 RES = AQUI / "android" / "app" / "src" / "main" / "res"
 # densidades do Android: fator sobre o dp
@@ -85,19 +87,40 @@ def android_icones(fig: Image.Image) -> None:
     )
 
 
+def android_icones_quadro(quadro: Image.Image) -> None:
+    """Icones do app Android a partir de um icone pronto, de fundo cheio (o do ChatGPT). A frente do adaptavel e o
+    quadro inteiro em 108 dp: o Android mostra o miolo de 72 dp, e a capivara (40% da largura) fica dentro do circulo
+    seguro de 66 dp. A cor de fundo e a da borda do quadro."""
+    for nome, fator in DENSIDADES.items():
+        pasta = RES / f"mipmap-{nome}"
+        pasta.mkdir(parents=True, exist_ok=True)
+        quadro.resize((round(108 * fator),) * 2, Image.LANCZOS).save(pasta / "ic_launcher_foreground.png", optimize=True)
+        lado = round(48 * fator)
+        quadro.resize((lado, lado), Image.LANCZOS).convert("RGB").save(pasta / "ic_launcher.png", optimize=True)
+        grande = quadro.resize((lado * 4, lado * 4), Image.LANCZOS).convert("RGBA")
+        mascara = Image.new("L", grande.size, 0)
+        ImageDraw.Draw(mascara).ellipse((0, 0, grande.width - 1, grande.height - 1), fill=255)
+        grande.putalpha(mascara)
+        grande.resize((lado, lado), Image.LANCZOS).save(pasta / "ic_launcher_round.png", optimize=True)
+        print(f"{pasta} (108 e 48 dp a {fator}x)")
+    (RES / "values" / "ic_launcher_background.xml").write_text(
+        '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n'
+        '    <color name="ic_launcher_background">#67CDD0</color>\n</resources>\n',
+        encoding="utf-8",
+    )
+
+
 def main() -> None:
+    """Desde 24/11/2026 o icone e o do ChatGPT (arte/app/icone_app.png, escolha do dono), pronto e de fundo cheio:
+    so e reduzido. O caminho antigo (capivara sobre a agua, `icone` e `android_icones`) fica para outra figura."""
     SAIDA.mkdir(parents=True, exist_ok=True)
-    fig = figura_quadrada()
-    for nome, lado, fracao in [
-        ("icone-192.png", 192, 0.80),
-        ("icone-512.png", 512, 0.80),
-        ("icone-maskable-512.png", 512, 0.62),
-        ("icone-apple-180.png", 180, 0.80),
-    ]:
-        icone(fig, lado, fracao).save(SAIDA / nome, optimize=True)
+    quadro = Image.open(ICONE_PRONTO).convert("RGBA")
+    for nome, lado in [("icone-192.png", 192), ("icone-512.png", 512), ("icone-maskable-512.png", 512), ("icone-apple-180.png", 180)]:
+        # o maskable pode ser o mesmo quadro: a capivara ocupa ~40% do meio, dentro do circulo seguro de 80%
+        reduzir(quadro, lado).convert("RGB").save(SAIDA / nome, optimize=True)
         print(f"{SAIDA / nome} ({(SAIDA / nome).stat().st_size / 1024:.0f} KB)")
     if RES.exists():
-        android_icones(fig)
+        android_icones_quadro(quadro)
 
 
 if __name__ == "__main__":

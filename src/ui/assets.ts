@@ -1,4 +1,4 @@
-import { Texture } from 'pixi.js';
+import { ImageSource, Texture } from 'pixi.js';
 import type { SceneId } from './cenarios';
 
 const urls = import.meta.glob('../assets/*.png', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
@@ -8,6 +8,11 @@ const capyUrls = import.meta.glob('../assets/capivara/*/*.png', { eager: true, q
 const accessoryUrls = import.meta.glob('../assets/acessorios/*/*.png', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
 /** Os 12 amigos, tambem nos mesmos lados e na mesma caixa da capivara. */
 const friendUrls = import.meta.glob('../assets/amigos/*/*.png', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
+
+/** Os icones de vinil do ChatGPT (botoes, laranjinha dos precos), 128 px (ver ferramentas/exportar_icones.py). */
+const iconUrls = import.meta.glob('../assets/icones/*.png', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
+/** O logo do ChatGPT (tela de carregamento e painel de configuracoes). */
+export const LOGO_URL = Object.values(import.meta.glob('../assets/logo/logo.webp', { eager: true, query: '?url', import: 'default' }) as Record<string, string>)[0];
 
 /** Os cenarios do banho (fundo de 1170x2532) e as miniaturas da loja (ver ferramentas/exportar_cenarios.py). */
 const sceneUrls = import.meta.glob('../assets/cenarios/*.webp', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
@@ -35,24 +40,32 @@ export function capySizeFor(cellPixels: number): number {
   return CAPY_SIZES.find((size) => size >= cellPixels - 0.5) ?? CAPY_SIZES[CAPY_SIZES.length - 1];
 }
 
-/** Usa <img> direto para funcionar tambem com imagens embutidas na pagina. */
-async function load(entries: [string, string][]): Promise<Textures> {
+/**
+ * Usa <img> direto para funcionar tambem com imagens embutidas na pagina. Com `mipmaps`, a textura ganha mipmaps:
+ * os icones de 128 px aparecem com 14 a 24 pontos e sem mipmap serrilhariam na reducao.
+ */
+async function load(entries: [string, string][], mipmaps = false): Promise<Textures> {
   const out: Textures = {};
   await Promise.all(
     entries.map(async ([path, url]) => {
-      const name = path.split('/').pop()!.replace('.png', '');
+      const name = path.split('/').pop()!.replace(/\.(png|webp)$/, '');
       const img = new Image();
       img.src = url;
       await img.decode();
-      out[name] = Texture.from(img);
+      out[name] = mipmaps ? new Texture({ source: new ImageSource({ resource: img, autoGenerateMipmaps: true }) }) : Texture.from(img);
     }),
   );
   return out;
 }
 
-/** Carrega a celula de agua e a linha d'agua. */
-export function loadTextures(): Promise<Textures> {
-  return load(Object.entries(urls));
+/** Carrega a celula de agua, a linha d'agua, os icones (`icone_{nome}`) e o logo (`logo`). */
+export async function loadTextures(): Promise<Textures> {
+  const [base, icons, logo] = await Promise.all([
+    load(Object.entries(urls)),
+    load(Object.entries(iconUrls), true),
+    load([['logo.webp', LOGO_URL]], true),
+  ]);
+  return { ...base, ...icons, ...logo };
 }
 
 const capyCache = new Map<number, Promise<Textures>>();

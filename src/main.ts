@@ -40,6 +40,12 @@ async function start(): Promise<void> {
   // a loja ("Meu bando") tambem e HTML por cima do jogo
   const shop = new ShopScreen(document.body, () => sfx.play('botao'));
   const view = new GameView(textures, app.stage, { music, sfx }, album, shop);
+  // o logo da abertura (no index.html, para aparecer antes do codigo chegar) sai quando a partida aparece
+  const splash = document.getElementById('abertura');
+  if (splash) {
+    splash.style.opacity = '0';
+    setTimeout(() => splash.remove(), 350);
+  }
 
   const fit = () => {
     const scale = fitScale();

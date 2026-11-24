@@ -9,10 +9,11 @@ describe('album de amigos', () => {
     for (const friend of FRIENDS) {
       expect(FRIEND_TITLES[friend]).not.toBe('');
       const [x, y] = FRIEND_CENTERS[friend];
-      // todos ficam no topo da cabeca da capivara, na metade de cima da celula
+      // todos ficam no topo da cabeca da capivara, na metade de cima da celula (a capivara do ChatGPT, de 24/11/2026,
+      // tem a cabeca mais alta: os amigos sobem ate ~0,12)
       expect(x).toBeGreaterThan(0.3);
-      expect(x).toBeLessThan(0.6);
-      expect(y).toBeGreaterThan(0.15);
+      expect(x).toBeLessThan(0.65);
+      expect(y).toBeGreaterThan(0.1);
       expect(y).toBeLessThan(0.35);
     }
   });
