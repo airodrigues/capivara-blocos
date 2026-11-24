@@ -2,10 +2,12 @@
  * O servidor do Banho do Dia (plano, "Arquitetura tecnica" > "Servidor"), sem a Cloudflare: as rotas, a conferencia
  * do placar e a faixa "melhor que N%". O placar guardado entra por `Placar` (D1 no Worker, memoria nos testes).
  *
- * O servidor nunca aceita pontuacao pronta: ele refaz a partida com `replay(semente, jogadas, 'banho')`, pela mesma
- * conta do cartao (`verifyBanho`), e grava os pontos que ele mesmo calculou.
+ * O servidor nunca aceita pontuacao pronta: ele refaz a partida com `conferirBanho` (conferir.ts), que da o mesmo
+ * que `replay(semente, jogadas, 'banho')` do cartao (`verifyBanho`) gastando menos CPU, e grava os pontos que ele
+ * mesmo calculou.
  */
-import { isDay, parseResult, verifyBanho } from '../../src/ui/banho';
+import { isDay, parseResult } from '../../src/ui/banho';
+import { conferirBanho } from './conferir';
 import { parseEventBatch, type Eventos } from './eventos';
 
 /** Teto de jogadas de um envio: bem acima de qualquer partida medida (p90 de 161 pecas), e segura a CPU. */
@@ -108,7 +110,7 @@ async function postScore(request: Request, placar: Placar, now: Date): Promise<R
   // um dia a frente de Brasilia (relogio adiantado, outro fuso): ainda nao, mas vale mais tarde
   if (result.day > brasiliaDay(now)) return json(422, { error: 'cedo' });
   if (!acceptedDays(now).includes(result.day)) return json(422, { error: 'dia' });
-  if (!verifyBanho(result)) return json(422, { error: 'partida' });
+  if (!conferirBanho(result)) return json(422, { error: 'partida' });
   const score = await placar.save({
     day: result.day,
     player,

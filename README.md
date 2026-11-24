@@ -66,7 +66,7 @@ A lógica fica em `src/robo/`. As versões do gerador são `SpawnRules` passadas
 | `src/assets/` | Água, linha d'água e laranja provisórias (300 px por célula). |
 | `src/assets/capivara/` | A capivara aprovada: 4 poses × 4 tons, em pastas por lado (44, 88, 132 e 176 px). Arquivos gerados; a origem são os PNGs de 768 px em `../arte/capivara/tons/`. |
 | `ferramentas/` | `exportar_figuras.py`, que gera `src/assets/capivara/` a partir da arte (Python com Pillow e numpy). |
-| `servidor/` | O Worker do Banho do Dia (`src/regra.ts` sem Cloudflare, `src/worker.ts` com o D1) e a tabela do placar (`migrations/`). Usa o mesmo núcleo para refazer as jogadas. |
+| `servidor/` | O Worker do Banho do Dia (`src/regra.ts` sem Cloudflare, `src/conferir.ts` que refaz o Banho gastando pouca CPU, `src/worker.ts` com o D1) e a tabela do placar (`migrations/`). Usa o mesmo núcleo para refazer as jogadas. |
 | `src/robo/` | O robô de economia (`npm run robo`): robôs, partidas, resumo e a semana de um testador. Sem DOM. |
 | `tests/core/` | Testes do núcleo (Vitest). |
 | `tests/e2e/` | Teste opcional que joga no navegador com Playwright. |
