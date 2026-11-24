@@ -1,50 +1,56 @@
 {
   "arquivo": "musica.m4a",
   "formato": "AAC 128 kbps, 48000 Hz, estéreo",
-  "bytes": 1321972,
-  "sha256": "79960f6414d27b0c5c505458cff2d3ac702fa8b135da9341974554d0d50570d1",
+  "bytes": 1341481,
+  "sha256": "38a539161d898f1f046092b5f19d17722054e390338084e283827764c4164194",
   "laco": {
     "inicio_s": 0.5,
-    "fim_s": 80.490917,
-    "duracao_s": 79.990917,
+    "fim_s": 80.5,
+    "duracao_s": 80.0,
     "sobra_s": 0.5,
-    "amostras": 3839564,
+    "amostras": 3840000,
     "taxa_hz": 48000,
     "nota": "Repetir entre inicio_s e fim_s (loopStart e loopEnd), não o arquivo inteiro; começar a tocar em inicio_s."
   },
-  "ganho_db": -20,
-  "ganho": 0.1,
-  "ganho_nota": "Ganho da música com os efeitos em ganho 1,0. Escolhido pelo dono na página, depois de ouvir no computador, no fone e no celular.",
+  "ganho_db": -10,
+  "ganho": 0.3162,
+  "ganho_nota": "Ganho da música com os efeitos em ganho 1,0. Escolhido pelo dono na página comparar.html do chorinho.",
   "musica": {
     "bpm": 72,
     "compasso": 4,
     "compassos": 24,
     "tom_medido": "C major",
     "lufs": -21.0,
-    "pico_real_dbtp": -1.1
+    "pico_real_dbtp": -9.0
   },
   "mestre_sem_perda": "musica_laco.flac",
   "origem": {
-    "laco": "1_marimba_kalimba",
-    "semente": 2026112401,
+    "faixa": "orientacoes/retorno/musica/Chorinho_do_Ofuro.mp3",
+    "descricao": "Chorinho com flauta, cavaquinho e baixo, gerado pelo dono no ChatGPT Plus (MP3 320 kbps)",
+    "corte_s": [
+      40,
+      120
+    ],
     "versao": "B_grave_contido",
     "passa_altas_hz": 50.0,
     "prateleira_hz_db": [
       200.0,
       -6.0
     ],
-    "ganho_db": 3.56,
-    "receitas": "audio/conceitos/musica/receitas.md"
+    "ganho_db": -1.27,
+    "uso_comercial": "orientacoes/retorno/uso_comercial.txt",
+    "roteiro": "D:/AI/scripts/musica_capivara_chorinho.py",
+    "medidas": "audio/conceitos/musica/chorinho/medidas.json"
   },
   "escolha": {
-    "data": "2026-11-22",
+    "data": "2026-11-24",
+    "relato": "Música: fico com a nova (chorinho); volume da música −10 dB; ouvi em: fone, computador; a volta do laço não falhou",
     "conferido": [
-      "Fone (2026-11-22): o dono ouviu no computador e no fone de ouvido e disse que está igual nos dois; não relatou grave pesando nem cobrindo os efeitos.",
-      "Celular Android (2026-11-22): o dono abriu a página comparar.html no navegador do celular; tocou e a volta do laço não falhou. No mesmo relato ele passou a música de -10 para -20 dB."
+      "Computador e fone (2026-11-24): o dono comparou a nova e a atual na página comparar.html, ficou com a nova (chorinho) com a música em −10 dB e disse que a volta do laço não falhou.",
+      "Celular, alto-falante (2026-11-24): o dono jogou o jogo servido na rede de casa (dev server) com o chorinho em −10 dB e disse \"está bom assim\"."
     ],
     "pendente": [
-      "iPhone não foi testado: o teste do dono foi em Android. Falta confirmar num iPhone que o arquivo toca e que a volta do laço não falha (chave de silêncio desligada).",
-      "O teste foi no navegador do celular, não dentro do app empacotado (Capacitor): repetir lá quando existir uma versão instalável."
+      "iPhone e app empacotado (Capacitor) não foram testados com o chorinho."
     ]
   }
 }
