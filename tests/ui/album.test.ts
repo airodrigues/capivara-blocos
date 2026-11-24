@@ -28,7 +28,7 @@ describe('album de amigos', () => {
     expect(friendByNumber(1.5)).toBeNull();
   });
 
-  test('amigo novo entra no fim do album; o repetido nao muda o album e vale 15 laranjinhas', () => {
+  test('amigo novo entra no fim do album; o repetido nao muda o album e vale 5 laranjinhas', () => {
     const first = collectFriend([], 'sapo');
     expect(first).toEqual({ album: ['sapo'], isNew: true });
     const second = collectFriend(first.album, 'pato');
@@ -36,7 +36,7 @@ describe('album de amigos', () => {
     const again = collectFriend(second.album, 'sapo');
     expect(again).toEqual({ album: ['sapo', 'pato'], isNew: false });
     expect(again.album).not.toBe(second.album);
-    expect(REPEAT_ORANGES).toBe(15);
+    expect(REPEAT_ORANGES).toBe(5);
   });
 
   test('sem nada guardado no aparelho o album esta vazio; o guardado volta na ordem da coleta', () => {

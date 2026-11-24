@@ -43,8 +43,11 @@ export const FRIEND_CENTERS: Record<Friend, readonly [number, number]> = {
   jacare: [0.4505, 0.237],
 };
 
-/** Quantas laranjinhas vale um amigo que o jogador ja tem. */
-export const REPEAT_ORANGES = 15;
+/**
+ * Quantas laranjinhas vale um amigo que o jogador ja tem. O plano dizia 15; o robo de economia mostrou que, com o album
+ * cheio em 2 ou 3 dias, o repetido virava quase um terco da renda, e o dono aprovou 5 (2026-11-24).
+ */
+export const REPEAT_ORANGES = 5;
 
 const isFriend = (value: unknown): value is Friend => (FRIENDS as readonly unknown[]).includes(value);
 

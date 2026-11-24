@@ -64,6 +64,15 @@ async function start(): Promise<void> {
 
   app.ticker.add((ticker) => view.tick(ticker.deltaMS));
 
+  // a medicao conta o tempo com o jogo visivel e manda a fila ao esconder a pagina (sem servidor, nada acontece)
+  if (document.visibilityState === 'hidden') view.medicao.escondido();
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') view.medicao.escondido();
+    else view.medicao.visivel();
+  });
+  window.addEventListener('pagehide', () => view.medicao.escondido());
+  window.setInterval(() => view.medicao.pulso(), 60_000);
+
   // a musica comeca no primeiro toque do jogador; antes disso o navegador nao deixa tocar
   music.arm();
   sfx.arm();

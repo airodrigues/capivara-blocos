@@ -4,16 +4,22 @@ import type { Music } from '../audio/music';
 import type { Sfx } from '../audio/sfx';
 import { FRIEND_CENTERS, FRIEND_TITLES, REPEAT_ORANGES, collectFriend, friendByNumber, parseAlbum, type Friend } from './album';
 import type { Textures } from './assets';
+import { BANHO_REWARD, banhoSeed, finishBanho, isBand, longDay, parseBanho, parseBanhoGame, playedOn, serializeBanho, serializeBanhoGame, settleBanho, shortDay, streakOn, type BanhoState } from './banho';
 import { accessoryFor, parseBando, type Accessory } from './bando';
+import { bandText, banhoCard, type BanhoCard } from './cartao';
+import { drawBanhoCard, shareBanhoCard } from './cartaoTela';
 import { CapyTile } from './capyTile';
 import { burstPlan, cascadeDelay, clamp, lineWord, shakeAmp, shakeOffset, squashSpring, wobble } from './fxMath';
 import { HAPTIC, buzz } from './haptics';
-import { HELP_PRICES, buyAccessory, earnOranges, missingForHelp, ownedBando, parseOwned, parseWallet, payHelp, toggleOwned, type ShopActions, type ShopState } from './loja';
+import { ACCESSORY_PRICES, HELP_PRICES, buyAccessory, earnOranges, missingForHelp, ownedBando, parseOwned, parseWallet, payHelp, toggleOwned, type ShopActions, type ShopState } from './loja';
 import {
-  ALBUM_BUTTON, BOARD_FRAME, CAPTION_POS, CELL, COLORS, DRAG_LIFT, GRID_X, GRID_Y, H, HELP_BUTTON, ORANGE_CENTER, ORANGE_COUNTER, RECORD_POS, SCORE_POS, SETTINGS_BUTTON, SHOP_BUTTON, SHOWER_BUTTON, STEP, SWAP_BUTTON,
-  TRAY, TRAY_CENTERS, TRAY_SCALE, W, cellX, cellY, type Pose,
+  ALBUM_BUTTON, BANHO_BUTTON, BOARD_FRAME, CAPTION_POS, CELL, COLORS, DRAG_LIFT, GRID_X, GRID_Y, H, HELP_BUTTON, MISSION_BUTTON, ORANGE_CENTER, ORANGE_COUNTER, RECORD_POS, SCORE_POS, SETTINGS_BUTTON, SHOP_BUTTON, SHOWER_BUTTON, STEP,
+  SWAP_BUTTON, TRAY, TRAY_CENTERS, TRAY_SCALE, W, cellX, cellY, type Pose,
 } from './layout';
+import { MISSION_GOALS, MISSION_REWARD, MISSION_TITLES, advanceMissions, dayKey, parseMissions, serializeMissions, type MissionDay } from './missoes';
+import { Medicao, dadosDoFimDePartida, partidaId } from './medicao';
 import { Particles } from './particles';
+import { fetchRank, isPlayerId, newPlayerId, sendBanho } from './placar';
 import { Tweens, ease } from './tween';
 
 const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
@@ -31,6 +37,22 @@ const WALLET_KEY = 'capivara-blocos.laranjinhas';
 const OWNED_KEY = 'capivara-blocos.acessorios';
 /** Marca que o botao da loja ja apareceu neste aparelho (a primeira partida acabou). */
 const SHOP_OPEN_KEY = 'capivara-blocos.loja-liberada';
+/** As missoes do dia: a data, os 3 tipos, o progresso e o que ja foi pago (ver missoes.ts). */
+const MISSIONS_KEY = 'capivara-blocos.missoes';
+/** O Banho do Dia: o ultimo terminado, o melhor e os dias seguidos (ver banho.ts). */
+const BANHO_KEY = 'capivara-blocos.banho';
+/** O Banho do Dia em andamento, com o dia em que comecou. Fica separado da partida do Classico. */
+const BANHO_GAME_KEY = 'capivara-blocos.banho-partida';
+/** O codigo anonimo do jogador para o placar do Banho (ver placar.ts). */
+const PLAYER_KEY = 'capivara-blocos.jogador';
+/** O endereco do servidor do Banho (`VITE_SERVIDOR`). Sem ele o jogo nao chama ninguem e o Banho fica sem faixa. */
+const SERVER: string | null = typeof import.meta.env.VITE_SERVIDOR === 'string' && import.meta.env.VITE_SERVIDOR !== '' ? import.meta.env.VITE_SERVIDOR : null;
+/** De quanto em quanto tempo o jogo confere se o dia virou, com a tela parada. */
+const DAY_CHECK_MS = 1000;
+/** Uma missao cumprida na jogada que acaba a partida atrasa o painel de fim, para o aviso dela ser visto. */
+const MISSION_GAME_OVER_DELAY_MS = 1200;
+/** Onde sai o aviso "Missao cumprida", entre o placar e o banho. */
+const MISSION_NOTE_Y = 226;
 const CAPTION_DRAG = 'Arraste a peça até completar a linha';
 const CAPTION_RULE = 'Linha ou coluna cheia some.\nO resto fica onde está.';
 /** A legenda da mira da chuveirada, enquanto o jogador escolhe a area. */
@@ -58,6 +80,8 @@ const MAX_STEP_MS = 50;
 const BOARD_MID_Y = GRID_Y + (STEP * (SIZE - 1) + CELL) / 2;
 const GLOW = 0xffd75e;
 const GOLD = 0xf2a03d;
+/** A altura da linha da faixa nos paineis do Banho: a parte de cima do painel sobe isso para ela caber. */
+const BAND_ROW = 28;
 /** Intervalo entre a saida de uma laranjinha e a da seguinte, na mesma limpeza. */
 const ORANGE_STAGGER_MS = 90;
 /** Quanto dura o voo do amigo novo, da cabeca da capivara ate o botao do album. */
@@ -115,6 +139,9 @@ function label(text: string, size: number, color: number, weight: '400' | '600' 
   t.eventMode = 'none';
   return t;
 }
+
+/** Como o compartilhar terminou, nas palavras dos eventos da medicao (a web nao diz o destino). */
+const SHARE_RESULTS = { shared: 'compartilhou', saved: 'salvou', cancelled: 'cancelou' } as const;
 
 const fmt = (n: number) => Math.round(n).toLocaleString('pt-BR');
 const newSeed = () => (Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0;
@@ -319,6 +346,49 @@ export class GameView {
   /** Os amigos que o jogador ja coletou, na ordem da coleta. Fica guardado no aparelho. */
   private album: Friend[] = parseAlbum(storageGet(ALBUM_KEY));
   private albumButton = new Container();
+  /**
+   * O relogio das missoes diarias. Os testes e as conferencias trocam por outro para virar o dia; o jogo usa o do
+   * aparelho.
+   */
+  now: () => Date = () => new Date();
+  private missions!: MissionDay;
+  private missionButton = new Container();
+  private missionIcon = new Graphics();
+  private missionClock = 0;
+  /** O Banho do Dia guardado: o ultimo terminado, o melhor e os dias seguidos. */
+  private banho: BanhoState = parseBanho(storageGet(BANHO_KEY));
+  /** O dia do Banho que esta na tela; null no Classico. */
+  private banhoDay: string | null = null;
+  /** O melhor Banho antes do que acabou de terminar: diz se ele bateu o melhor. */
+  private banhoBestBefore = 0;
+  /** O cartao do painel aberto e o PNG dele, que fica pronto antes do toque em "Compartilhar" (ver `prepareCard`). */
+  private card: BanhoCard | null = null;
+  private cardBlob: Blob | null = null;
+  /** Conta os cartoes pedidos: um desenho que termina depois de outro pedido e descartado. */
+  private cardJob = 0;
+  /** Um compartilhar em andamento: outro toque no botao espera ele terminar. */
+  private sharing = false;
+  /** Uma conversa com o servidor do Banho em andamento: so uma por vez. */
+  private placarBusy = false;
+  /** A medicao do M1 (ver medicao.ts). Sem `VITE_SERVIDOR`, nao grava nem envia nada. */
+  readonly medicao = new Medicao({
+    base: SERVER,
+    get: storageGet,
+    set: storageSet,
+    now: () => Date.now(),
+    fetch: (url, init) => window.fetch(url, init),
+    player: () => this.playerId(),
+    randomId: () => (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : newPlayerId()),
+  });
+  /** A partida da abertura e nova (estreia ou partida comecada agora), nao uma guardada que continua. */
+  private freshStart = false;
+  /** O painel aberto que mostra a faixa, para ser refeito quando ela chegar. */
+  private bandPanel: 'end' | 'played' | null = null;
+  private banhoButton = new Container();
+  private banhoBack = new Graphics();
+  private banhoIcon = new Graphics();
+  /** Embaixo da bandeja, no lugar das pilulas das ajudas, durante o Banho. */
+  private banhoNote = label('Banho do Dia: sem ajudas', 14, COLORS.inkSoft, '700');
 
   private scoreText = label('0', 40, COLORS.ink, '700');
   private recordText = label('', 14, COLORS.inkSoft);
@@ -341,7 +411,12 @@ export class GameView {
     private shopScreen: ShopOpener | null = null,
   ) {
     this.record = Number(storageGet(RECORD_KEY) ?? 0) || 0;
+    // a estreia: o aparelho nunca fez a jogada guiada (lido antes dela marcar o aparelho)
+    const estreia = storageGet(TUTORIAL_KEY) !== '1';
     this.game = this.loadOrNew();
+    this.medicao.abrir(estreia);
+    this.medicao.naTela(this.matchId);
+    if (this.freshStart) this.logMatchStart();
     if (storageGet(WALLET_KEY) === null) {
       // o jogo ainda nao tinha carteira neste aparelho: as laranjinhas da partida em andamento entram nela, e quem
       // ja via o album (ja terminou uma partida ou ja coletou um amigo) ja ve a loja
@@ -352,6 +427,9 @@ export class GameView {
     // o que o jogador tem fica escrito: dai em diante o bando ja nao da acessorio a ninguem (ver `parseOwned`)
     storageSet(OWNED_KEY, JSON.stringify(this.owned));
     this.bando = ownedBando(this.bando, this.owned);
+    this.missions = parseMissions(storageGet(MISSIONS_KEY), dayKey(this.now()));
+    // um Banho terminado sem rede: o envio tenta de novo ao abrir o jogo
+    this.syncPlacar(false);
     this.shownScore = this.game.score;
     this.scared = occupancy(this.game.board) > SCARED_OCCUPANCY;
 
@@ -372,6 +450,7 @@ export class GameView {
     stage.on('pointerupoutside', () => this.onUp(null));
     stage.on('pointerdown', (e: FederatedPointerEvent) => {
       this.wake();
+      this.medicao.toque();
       // tocar em qualquer outro lugar desiste da troca de bandeja que esperava confirmacao
       if (e.target !== this.swapButton) this.disarmSwap();
       // com a mira da chuveirada ligada, o toque no banho comeca a escolher a area; em outro lugar, desiste
@@ -388,21 +467,34 @@ export class GameView {
   // ---------- montagem da tela ----------
 
   private loadOrNew(): Game {
-    const saved = storageGet(SAVE_KEY);
-    if (saved) {
-      try {
-        const g = Game.restore(JSON.parse(saved) as GameSnapshot);
-        if (!g.over) return g;
-      } catch {
-        /* partida salva invalida: comeca outra */
-      }
+    // um Banho do Dia em andamento: o jogo abre nele (a tentativa continua de onde parou)
+    const banho = parseBanhoGame(storageGet(BANHO_GAME_KEY));
+    if (banho) {
+      this.banhoDay = banho.day;
+      return banho.game;
     }
+    const saved = this.savedClassic();
+    if (saved) return saved;
     // primeira vez neste aparelho: partida de estreia, com uma jogada guiada
+    this.freshStart = true;
     if (storageGet(TUTORIAL_KEY) !== '1') {
       this.tutorial = 'drag';
       return Game.restore(tutorialSnapshot(newSeed()));
     }
     return new Game(newSeed());
+  }
+
+  /** A partida do Classico guardada, se houver uma em andamento. */
+  private savedClassic(): Game | null {
+    const saved = storageGet(SAVE_KEY);
+    if (!saved) return null;
+    try {
+      const g = Game.restore(JSON.parse(saved) as GameSnapshot);
+      if (!g.over && g.mode === 'classico') return g;
+    } catch {
+      /* partida salva invalida: comeca outra */
+    }
+    return null;
   }
 
   private buildBackground(): void {
@@ -509,6 +601,30 @@ export class GameView {
     shop.on('pointertap', () => this.showShop());
     shop.visible = storageGet(SHOP_OPEN_KEY) === '1';
 
+    // missoes diarias: uma lista de tres itens, com o quadradinho marcado em cada missao cumprida hoje (ver
+    // `drawMissionIcon`). Aparece junto com a loja e some na jogada guiada
+    const missions = this.missionButton;
+    missions.position.set(MISSION_BUTTON.x + MISSION_BUTTON.w / 2, MISSION_BUTTON.y + MISSION_BUTTON.h / 2);
+    const missionBack = new Graphics();
+    missionBack.roundRect(-MISSION_BUTTON.w / 2, -MISSION_BUTTON.h / 2, MISSION_BUTTON.w, MISSION_BUTTON.h, 10).fill(COLORS.white);
+    missions.addChild(missionBack, this.missionIcon);
+    missions.eventMode = 'static';
+    missions.cursor = 'pointer';
+    missions.hitArea = new Rectangle(-MISSION_BUTTON.w / 2 - 2, -MISSION_BUTTON.h / 2 - 6, MISSION_BUTTON.w + 8, MISSION_BUTTON.h + 12);
+    missions.on('pointertap', () => this.showMissions());
+
+    // Banho do Dia: uma gota desenhada, com um pontinho laranja enquanto o de hoje nao foi jogado ate o fim (ver
+    // `refreshBanhoButton`). Aparece junto com a loja e some na jogada guiada; durante o Banho fica laranja
+    const banho = this.banhoButton;
+    banho.position.set(BANHO_BUTTON.x + BANHO_BUTTON.w / 2, BANHO_BUTTON.y + BANHO_BUTTON.h / 2);
+    banho.addChild(this.banhoBack, this.banhoIcon);
+    banho.eventMode = 'static';
+    banho.cursor = 'pointer';
+    banho.hitArea = new Rectangle(-BANHO_BUTTON.w / 2 - 2, -BANHO_BUTTON.h / 2 - 6, BANHO_BUTTON.w + 8, BANHO_BUTTON.h + 12);
+    banho.on('pointertap', () => this.showBanho());
+    this.banhoNote.position.set(SWAP_BUTTON.x + (SHOWER_BUTTON.x + SHOWER_BUTTON.w - SWAP_BUTTON.x) / 2, SWAP_BUTTON.y + SWAP_BUTTON.h / 2);
+    this.banhoNote.visible = false;
+
     // ajuda "troca de bandeja": uma pilula embaixo da bandeja, com o preco em laranjinhas. Aparece junto com a loja
     const swap = this.swapButton;
     swap.position.set(SWAP_BUTTON.x + SWAP_BUTTON.w / 2, SWAP_BUTTON.y + SWAP_BUTTON.h / 2);
@@ -531,7 +647,7 @@ export class GameView {
     shower.hitArea = new Rectangle(-SHOWER_BUTTON.w / 2 - 4, -SHOWER_BUTTON.h / 2 - 4, SHOWER_BUTTON.w + 8, SHOWER_BUTTON.h + 8);
     shower.on('pointertap', () => this.tapShower());
 
-    this.root.addChild(this.scoreText, this.recordText, this.comboText, pill, this.orangeText, settings, settingsIcon, help, helpIcon, album, shop, swap, shower);
+    this.root.addChild(this.scoreText, this.recordText, this.comboText, pill, this.orangeText, settings, settingsIcon, help, helpIcon, album, shop, missions, banho, this.banhoNote, swap, shower);
   }
 
   private buildHints(): void {
@@ -651,12 +767,19 @@ export class GameView {
     this.orangeText.text = oranges;
     // a carteira passa de mil: a letra diminui para o numero nao encostar na laranja do contador
     this.orangeText.style.fontSize = oranges.length <= 4 ? 16 : oranges.length === 5 ? 14 : 12;
-    this.recordText.text = `Recorde ${fmt(Math.max(this.record, this.game.score))}`;
+    this.recordText.text = this.inBanho ? `Banho do Dia · ${shortDay(this.banhoDay!)}` : `Recorde ${fmt(Math.max(this.record, this.game.score))}`;
     this.refreshSwap();
     this.refreshShower();
+    this.refreshMissionButton();
+    this.refreshBanhoButton();
   }
 
   private save(): void {
+    // o Banho tem a partida dele e nao mexe no recorde do Classico
+    if (this.inBanho) {
+      storageSet(BANHO_GAME_KEY, this.game.over ? null : serializeBanhoGame(this.banhoDay!, this.game));
+      return;
+    }
     storageSet(SAVE_KEY, this.game.over ? null : JSON.stringify(this.game.snapshot()));
     if (this.game.score > this.record) {
       this.record = this.game.score;
@@ -882,6 +1005,8 @@ export class GameView {
 
   private applyResult(result: MoveResult, center: { x: number; y: number }, from: { x: number; y: number }): void {
     this.syncBoard();
+    // a jogada guiada nao conta para as missoes (senao cada revisao dela renderia uma fileira); as seguintes contam
+    const guidedMove = this.tutorial === 'drag';
 
     if (this.tutorial === 'explain') {
       this.tutorial = null;
@@ -896,6 +1021,7 @@ export class GameView {
     }
 
     const lineCount = result.lines.rows.length + result.lines.cols.length;
+    if (lineCount > 0) this.medicao.limpou();
     const placedAt = new Set(result.placed.map((c) => c.row * SIZE + c.col));
     // centro da peca em casas: dele partem o balanco das vizinhas e a cascata da limpeza
     const origin = { col: (center.x - GRID_X - CELL / 2) / STEP, row: (center.y - GRID_Y - CELL / 2) / STEP };
@@ -969,12 +1095,21 @@ export class GameView {
     if (result.combo >= 2 && result.cleared.length > 0) this.showCombo(`Combo ×${result.combo}`);
     if (result.emptyBoardBonus) this.showCombo('Banho vazio! +1.000');
 
+    const missionsDone = guidedMove ? 0 : this.countMissions(result, lineCount > 0);
+
     if (result.newTray) this.fillTray(true);
+    if (result.over) {
+      const partida = this.matchId;
+      this.medicao.registrar('partida_fim', dadosDoFimDePartida(partida, this.game, this.medicao.segundosDaPartida(partida)));
+    }
+    // o Banho que acabou fica guardado e paga ja nesta jogada: recarregar antes do painel nao perde nem repete nada
+    if (result.over && this.inBanho) this.endBanho();
     this.save();
     this.refreshHud();
     if (result.over) {
-      this.tweens.after(900, () => {
-        // com recorde batido, o som do recorde entra no lugar do de fim de partida
+      // `later`: uma partida nova comecada nessa espera (pelas configuracoes) nao recebe o painel de fim da anterior
+      this.later(900 + (missionsDone > 0 ? MISSION_GAME_OVER_DELAY_MS : 0), () => {
+        // com recorde batido (no Banho, o melhor Banho), o som do recorde entra no lugar do de fim de partida
         this.sound(this.isRecord() ? 'recorde' : 'fim_partida');
         this.showGameOver();
       });
@@ -1195,6 +1330,7 @@ export class GameView {
    */
   private collect(friend: Friend, cell: { col: number; row: number; tone: number }, tile: CapyTile, delay: number, orangeDelay: number, nth: number): boolean {
     const { album, isNew } = collectFriend(this.album, friend);
+    this.medicao.registrar('amigo', { amigo: friend, novo: isNew });
     const [cx, cy] = FRIEND_CENTERS[friend];
     const x = cellX(cell.col) + cx * CELL;
     const y = cellY(cell.row) + cy * CELL - POP_JUMP / 2;
@@ -1298,6 +1434,7 @@ export class GameView {
       this.setBando(toggleOwned(this.bando, this.owned, item));
       this.refreshHud();
       this.sound('amigo_novo');
+      this.medicao.registrar('compra', { item, preco: ACCESSORY_PRICES[item] });
     }
     return this.shopState;
   }
@@ -1318,9 +1455,517 @@ export class GameView {
     if (this.shopButton.visible) return;
     this.shopButton.visible = true;
     this.tweens.add(320, (p) => this.shopButton.scale.set(ease.backOut(p)), { delay: 120 });
-    // as ajudas chegam junto com a loja
+    // as ajudas, as missoes e o Banho do Dia chegam junto com a loja
     this.refreshSwap();
     this.refreshShower();
+    this.refreshMissionButton();
+    this.refreshBanhoButton();
+  }
+
+  // ---------- missoes diarias ----------
+
+  /** O dia virou (no relogio `now`): as missoes de ontem dao lugar as de hoje, sem progresso. */
+  private syncMissionDay(): void {
+    const day = dayKey(this.now());
+    if (day === this.missions.day) return;
+    this.missions = parseMissions(storageGet(MISSIONS_KEY), day);
+    this.refreshMissionButton();
+    // o Banho de hoje ainda nao foi jogado: o pontinho volta
+    this.refreshBanhoButton();
+  }
+
+  /**
+   * Soma a jogada nas missoes do dia e paga as que ela cumpriu. So conta depois que a loja aparece (a primeira
+   * partida nao conta). Devolve quantas missoes a jogada cumpriu.
+   */
+  private countMissions(result: MoveResult, cleared: boolean): number {
+    if (!this.shopButton.visible) return 0;
+    this.syncMissionDay();
+    const { state, completed } = advanceMissions(this.missions, result);
+    this.missions = state;
+    storageSet(MISSIONS_KEY, serializeMissions(state));
+    // o aviso sai depois da limpeza; duas missoes na mesma jogada saem uma depois da outra
+    const start = cleared ? CLEAR_DELAY_MS + 220 : FALL_MS + 160;
+    completed.forEach((_, i) => this.payMission(start + i * 650));
+    return completed.length;
+  }
+
+  /** Uma missao cumprida: as laranjinhas ja vao para a carteira; o aviso e a laranja que voa so mostram. */
+  private payMission(delay: number): void {
+    this.earn(MISSION_REWARD);
+    this.orangesFlying += MISSION_REWARD;
+    const x = W / 2;
+    const y = MISSION_NOTE_Y;
+    this.later(delay, () => {
+      this.popup(`Missão cumprida: +${MISSION_REWARD}`, x, y, 19, GOLD, 1600);
+      this.sound('amigo_novo');
+      this.tweens.add(300, (p) => this.missionButton.scale.set(1 + 0.3 * Math.sin(Math.PI * p)));
+    });
+    this.flyOrange(x, y - 8, delay + 220, MISSION_REWARD);
+  }
+
+  /** O desenho do botao: tres linhas, com o quadradinho cheio em cada missao ja cumprida hoje. */
+  private drawMissionIcon(): void {
+    const g = this.missionIcon;
+    g.clear();
+    this.missions.missions.forEach((mission, i) => {
+      const y = -7 + i * 7;
+      if (mission.paid) {
+        g.roundRect(-10, y - 2.6, 5.2, 5.2, 1.4).fill(COLORS.orange);
+      } else {
+        g.roundRect(-9.6, y - 2.2, 4.4, 4.4, 1.2).stroke({ width: 1.3, color: COLORS.ink });
+      }
+      g.moveTo(-1.6, y).lineTo(9.5, y).stroke({ width: 2.2, color: mission.paid ? COLORS.inkSoft : COLORS.ink, cap: 'round' });
+    });
+  }
+
+  /** O botao das missoes aparece junto com a loja e some na jogada guiada, como as pilulas das ajudas. */
+  private refreshMissionButton(): void {
+    this.missionButton.visible = this.shopButton.visible && this.tutorial === null;
+    this.drawMissionIcon();
+  }
+
+  /** Painel "Missoes de hoje": as 3 do dia, com o progresso de cada uma. */
+  private showMissions(): void {
+    if (this.overlay.children.length > 0 || this.drag) return;
+    this.syncMissionDay();
+    this.sound('botao');
+    const dim = new Graphics();
+    dim.rect(0, 0, W, H).fill({ color: 0x1d2a30, alpha: 0.6 });
+    dim.eventMode = 'static';
+    const panel = new Graphics();
+    panel.roundRect(45, 236, 300, 400, 24).fill(COLORS.white);
+    panel.eventMode = 'none';
+    const title = label('Missões de hoje', 24, COLORS.ink, '700');
+    title.position.set(195, 274);
+    // quanto cada missao vale, uma vez so para as tres
+    const worth = label(`${MISSION_REWARD} laranjinhas cada`, 14, COLORS.inkSoft, '700');
+    worth.position.set(195 + 10, 303);
+    const worthIcon = new Graphics();
+    coin(worthIcon, worth.x - worth.width / 2 - 12, 303, 7);
+    worthIcon.eventMode = 'none';
+    this.overlay.addChild(dim, panel, title, worth, worthIcon);
+
+    const rows = new Graphics();
+    rows.eventMode = 'none';
+    this.overlay.addChild(rows);
+    this.missions.missions.forEach((mission, i) => {
+      const y = 342 + i * 72;
+      const goal = MISSION_GOALS[mission.kind];
+      const name = label(MISSION_TITLES[mission.kind], 16, mission.paid ? COLORS.inkSoft : COLORS.ink, '700');
+      name.anchor.set(0, 0.5);
+      name.position.set(70, y);
+      // o nome mais comprido cabe na largura do painel
+      if (name.width > 250) name.scale.set(250 / name.width);
+      // a barra: laranja enquanto anda, verde quando a missao foi cumprida
+      // a barra deixa lugar para a conta mais larga ("2.990/3.000")
+      const barW = 150;
+      rows.roundRect(70, y + 21, barW, 10, 5).fill(0xeadfcc);
+      const filled = Math.round((barW * mission.progress) / goal);
+      if (filled > 0) rows.roundRect(70, y + 21, Math.max(10, filled), 10, 5).fill(mission.paid ? LEAF : COLORS.orange);
+      const count = label(mission.paid ? 'Feita!' : `${fmt(mission.progress)}/${fmt(goal)}`, 14, mission.paid ? LEAF : COLORS.ink, '700');
+      count.anchor.set(1, 0.5);
+      count.position.set(320, y + 26);
+      this.overlay.addChild(name, count);
+    });
+
+    const allDone = this.missions.missions.every((m) => m.paid);
+    const note = label(allDone ? 'Todas feitas! Novas missões amanhã' : 'Novas missões amanhã', 14, COLORS.inkSoft);
+    note.position.set(195, 552);
+
+    const close = new Graphics();
+    close.roundRect(95, 570, 200, 48, 24).fill(COLORS.orange);
+    close.eventMode = 'static';
+    close.cursor = 'pointer';
+    close.on('pointertap', () => {
+      this.sound('botao');
+      this.closeOverlay();
+    });
+    const closeText = label('Fechar', 18, COLORS.white, '700');
+    closeText.position.set(195, 594);
+
+    this.overlay.addChild(note, close, closeText);
+    this.overlay.alpha = 0;
+    this.tweens.add(200, (p) => (this.overlay.alpha = p));
+  }
+
+  // ---------- Banho do Dia ----------
+
+  /** A partida na tela e o Banho do Dia. */
+  private get inBanho(): boolean {
+    return this.game.mode === 'banho';
+  }
+
+  /** O Banho de hoje (no relogio `now`) ja foi jogado ate o fim. */
+  private get banhoDoneToday(): boolean {
+    return playedOn(this.banho, dayKey(this.now()));
+  }
+
+  /**
+   * O botao do Banho: aparece junto com a loja e some na jogada guiada. Tem o pontinho laranja enquanto o de hoje nao
+   * foi jogado ate o fim, e fica laranja durante o Banho. Embaixo da bandeja, no Banho, a linha "sem ajudas".
+   */
+  private refreshBanhoButton(): void {
+    const button = this.banhoButton;
+    button.visible = this.shopButton.visible && this.tutorial === null;
+    this.banhoNote.visible = this.inBanho;
+    const on = this.inBanho;
+    const ink = on ? COLORS.white : COLORS.ink;
+    this.banhoBack.clear().roundRect(-BANHO_BUTTON.w / 2, -BANHO_BUTTON.h / 2, BANHO_BUTTON.w, BANHO_BUTTON.h, 10).fill(on ? COLORS.orange : COLORS.white);
+    // a gota: um circulo com a ponta para cima, e um brilho
+    const g = this.banhoIcon.clear();
+    g.poly([0, -10.5, 6.2, -1.2, -6.2, -1.2]).fill(ink);
+    g.circle(0, 2.6, 6.9).fill(ink);
+    g.ellipse(-2.6, 3.2, 1.5, 2.4).fill(on ? COLORS.orange : COLORS.white);
+    if (!on && !this.banhoDoneToday) g.circle(BANHO_BUTTON.w / 2 - 3, -BANHO_BUTTON.h / 2 + 3, 5).fill(COLORS.orange).stroke({ width: 1.5, color: COLORS.white });
+  }
+
+  /** Um botao de painel: cheio (laranja) ou so com o contorno. */
+  private panelButton(y: number, text: string, primary: boolean, onTap: () => void): [Graphics, Text] {
+    const h = primary ? 48 : 44;
+    const button = new Graphics();
+    button.roundRect(95, y, 200, h, h / 2).fill(primary ? COLORS.orange : COLORS.white);
+    if (!primary) button.stroke({ width: 2, color: COLORS.inkSoft });
+    button.eventMode = 'static';
+    button.cursor = 'pointer';
+    button.on('pointertap', () => {
+      this.sound('botao');
+      onTap();
+    });
+    const caption = label(text, primary ? 18 : 16, primary ? COLORS.white : COLORS.ink, '700');
+    caption.position.set(195, y + h / 2);
+    return [button, caption];
+  }
+
+  /** O fundo escuro e o painel branco, com o titulo. */
+  private openPanel(y: number, h: number, title: string): void {
+    const dim = new Graphics();
+    dim.rect(0, 0, W, H).fill({ color: 0x1d2a30, alpha: 0.6 });
+    dim.eventMode = 'static';
+    const panel = new Graphics();
+    panel.roundRect(45, y, 300, h, 24).fill(COLORS.white);
+    panel.eventMode = 'none';
+    const heading = label(title, 24, COLORS.ink, '700');
+    heading.position.set(195, y + 38);
+    this.overlay.addChild(dim, panel, heading);
+  }
+
+  /** Uma linha com a laranjinha antes do texto, centrada em (195, y). */
+  private orangeLine(text: string, y: number, size = 15): [Text, Graphics] {
+    const line = label(text, size, COLORS.ink, '700');
+    line.position.set(195 + 11, y);
+    const icon = new Graphics();
+    coin(icon, line.x - line.width / 2 - 13, y, 7);
+    icon.eventMode = 'none';
+    return [line, icon];
+  }
+
+  /** "N dias seguidos" (ou "1 dia seguido"), em laranja. */
+  private streakLine(days: number, y: number): Text {
+    const line = label(days === 1 ? '1 dia seguido' : `${fmt(days)} dias seguidos`, 17, GOLD, '700');
+    line.position.set(195, y);
+    return line;
+  }
+
+  private fadeInOverlay(): void {
+    this.overlay.alpha = 0;
+    this.tweens.add(200, (p) => (this.overlay.alpha = p));
+  }
+
+  /**
+   * Painel do Banho do Dia, aberto pelo botao do topo. No Classico: o convite para comecar, o Banho guardado para
+   * continuar ou, ja jogado hoje, o resultado. Durante o Banho: continuar ou voltar ao Classico (o Banho fica guardado).
+   */
+  private showBanho(refresh = false): void {
+    if (refresh) this.closeOverlay();
+    else {
+      if (this.overlay.children.length > 0 || this.drag) return;
+      this.sound('botao');
+    }
+    const today = dayKey(this.now());
+    // ja jogado hoje: o painel ganha "Compartilhar" e sobe, para "Fechar" ficar no mesmo lugar
+    const played = !this.inBanho && parseBanhoGame(storageGet(BANHO_GAME_KEY)) === null && playedOn(this.banho, today);
+    const card = played ? this.prepareCard() : null;
+    const up = card ? 60 : 0;
+    // com a faixa, a parte de cima sobe mais uma linha; "Compartilhar" e "Fechar" continuam no lugar
+    const band = played ? this.bandLine() : null;
+    const b = band ? BAND_ROW : 0;
+    const top = 236 - up - b;
+    this.openPanel(top, 400 + up + b, 'Banho do Dia');
+    const text = (value: string, y: number) => {
+      const t = paragraph(value, 15, COLORS.ink, 270);
+      t.position.set(195, y);
+      this.overlay.addChild(t);
+    };
+
+    if (this.inBanho) {
+      const date = label(longDay(this.banhoDay!), 15, COLORS.inkSoft);
+      date.position.set(195, top + 67);
+      text('Só vale uma tentativa.\nSe você voltar ao Clássico, o Banho fica guardado e continua depois.', 420);
+      this.overlay.addChild(date, ...this.panelButton(512, 'Continuar o Banho', true, () => this.closeOverlay()), ...this.panelButton(572, 'Voltar ao Clássico', false, () => this.leaveBanho()));
+      this.fadeInOverlay();
+      return;
+    }
+
+    const saved = parseBanhoGame(storageGet(BANHO_GAME_KEY));
+    if (saved) {
+      const date = label(longDay(saved.day), 15, COLORS.inkSoft);
+      date.position.set(195, top + 67);
+      text(`Seu Banho de ${shortDay(saved.day)} está guardado.\nContinue de onde parou:\nsó vale uma tentativa.`, 420);
+      this.overlay.addChild(date, ...this.panelButton(512, 'Continuar o Banho', true, () => this.enterBanho()), ...this.panelButton(572, 'Agora não', false, () => this.closeOverlay()));
+      this.fadeInOverlay();
+      return;
+    }
+
+    const date = label(longDay(today), 15, COLORS.inkSoft);
+    date.position.set(195, top + 67);
+    this.overlay.addChild(date);
+    const streak = streakOn(this.banho, today);
+    if (playedOn(this.banho, today)) {
+      // ja jogado hoje: o resultado, o melhor e a sequencia
+      const mine = label('Seus pontos hoje', 15, COLORS.inkSoft);
+      mine.position.set(195, 344 - up - b);
+      const score = label(fmt(this.banho.last!.score), 44, COLORS.ink, '700');
+      score.position.set(195, 384 - up - b);
+      const best = label(`Melhor Banho ${fmt(this.banho.best)}`, 15, COLORS.inkSoft);
+      best.position.set(195, 424 - up - b);
+      const tomorrow = label('Novo Banho amanhã', 15, COLORS.ink, '700');
+      tomorrow.position.set(195, 490 - up);
+      this.overlay.addChild(mine, score, best, this.streakLine(streak, 458 - up), tomorrow);
+      if (band) {
+        band.position.set(195, 424 - up);
+        this.overlay.addChild(band);
+      }
+      if (card) this.overlay.addChild(...this.shareButton(500));
+      this.overlay.addChild(...this.panelButton(560, 'Fechar', !card, () => this.closeOverlay()));
+      this.bandPanel = 'played';
+      if (!refresh) {
+        this.fadeInOverlay();
+        // a faixa sobe ao longo do dia: pergunta a de agora (ou manda o Banho, se ele ainda espera envio)
+        this.syncPlacar(true);
+      }
+      return;
+    }
+
+    text('Peças iguais para todo mundo hoje.\n1 tentativa, sem ajudas.', 372);
+    this.overlay.addChild(...this.orangeLine(`+${BANHO_REWARD} laranjinhas ao terminar`, 428));
+    // a sequencia que o Banho de hoje continua (a de ate ontem)
+    if (streak > 0) this.overlay.addChild(this.streakLine(streak, 466));
+    this.overlay.addChild(...this.panelButton(512, 'Começar', true, () => this.enterBanho()), ...this.panelButton(572, 'Agora não', false, () => this.closeOverlay()));
+    this.fadeInOverlay();
+  }
+
+  /**
+   * O convite do painel de fim do Classico, enquanto o Banho de hoje nao foi jogado ate o fim: comecar o de hoje ou
+   * continuar o guardado. Fica embaixo do "Jogar de novo", que nao sai do lugar. Null quando nao ha convite.
+   */
+  private banhoInvite(): [Graphics, Text] | null {
+    if (this.tutorial !== null || !this.shopButton.visible) return null;
+    const saved = parseBanhoGame(storageGet(BANHO_GAME_KEY)) !== null;
+    if (!saved && this.banhoDoneToday) return null;
+    return this.panelButton(526, saved ? 'Continuar o Banho do Dia' : 'Fazer o Banho do Dia', false, () => this.enterBanho());
+  }
+
+  /**
+   * Entra no Banho do Dia: o guardado, se houver um em andamento (mesmo de outro dia), ou o de hoje. A partida do
+   * Classico ja esta guardada e fica onde estava. O Banho fica guardado ja na entrada: comecou, conta.
+   */
+  private enterBanho(): void {
+    const saved = parseBanhoGame(storageGet(BANHO_GAME_KEY));
+    let day: string;
+    let game: Game;
+    const fresh = !saved;
+    if (saved) {
+      ({ day, game } = saved);
+    } else {
+      day = dayKey(this.now());
+      if (playedOn(this.banho, day)) {
+        this.closeOverlay();
+        return;
+      }
+      game = new Game(banhoSeed(day), 'banho');
+    }
+    this.banhoDay = day;
+    this.banhoBestBefore = this.banho.best;
+    this.startGame(game, false);
+    if (fresh) {
+      this.medicao.registrar('banho_inicio', { dia: day });
+      this.logMatchStart();
+    }
+  }
+
+  /** Volta ao Classico: o Banho fica guardado (se nao acabou) e a partida do Classico continua de onde parou. */
+  private leaveBanho(): void {
+    this.save();
+    this.banhoDay = null;
+    const saved = this.savedClassic();
+    this.startGame(saved ?? new Game(newSeed()), false);
+    if (!saved) this.logMatchStart();
+  }
+
+  /**
+   * O Banho acabou, na jogada que o terminou: o resultado (com semente e jogadas) fica guardado, o Banho em
+   * andamento sai do aparelho e as laranjinhas do Banho vao para a carteira. O mesmo dia nao paga duas vezes.
+   */
+  private endBanho(): void {
+    const day = this.banhoDay!;
+    // le de novo o guardado: outra aba pode ter terminado o Banho deste dia, e entao este nao paga
+    this.banho = parseBanho(storageGet(BANHO_KEY));
+    this.banhoBestBefore = this.banho.best;
+    const next = finishBanho(this.banho, { day, seed: this.game.seed, score: this.game.score, moves: this.game.moves });
+    storageSet(BANHO_GAME_KEY, null);
+    this.medicao.registrar('banho_fim', { dia: day, pontos: this.game.score, jogadas: this.game.moves.length });
+    if (next !== this.banho) {
+      this.banho = next;
+      storageSet(BANHO_KEY, serializeBanho(next));
+      this.earn(BANHO_REWARD);
+    }
+    // o placar vai para o servidor ja; sem rede, fica pendente e tenta de novo depois
+    this.syncPlacar(false);
+  }
+
+  /** O painel de fim do Banho: pontos, melhor Banho, faixa, laranjinhas, dias seguidos e "Novo Banho amanhã". */
+  private showBanhoEnd(refresh = false): void {
+    this.closeOverlay();
+    // com o cartao o painel ganha "Compartilhar" e sobe, para "Voltar ao Clássico" ficar no mesmo lugar
+    const card = this.prepareCard();
+    const up = card ? 60 : 0;
+    // a faixa so vale para esta partida (com duas abas, o resultado guardado pode ser o da outra)
+    const last = this.banho.last;
+    const band = last && last.day === this.banhoDay && last.score === this.game.score ? this.bandLine() : null;
+    const b = band ? BAND_ROW : 0;
+    const top = 236 - up - b;
+    this.openPanel(top, 400 + up + b, 'Fim do Banho do Dia');
+    const date = label(longDay(this.banhoDay!), 15, COLORS.inkSoft);
+    date.position.set(195, top + 67);
+    const score = label(fmt(this.game.score), 44, COLORS.ink, '700');
+    score.position.set(195, 352 - up - b);
+    const best = label(this.isRecord() ? 'Seu melhor Banho!' : `Melhor Banho ${fmt(this.banho.best)}`, 15, this.isRecord() ? GOLD : COLORS.inkSoft, '700');
+    best.position.set(195, 392 - up - b);
+    if (band) {
+      band.position.set(195, 392 - up);
+      this.overlay.addChild(band);
+    }
+    const tomorrow = label('Novo Banho amanhã', 15, COLORS.ink, '700');
+    tomorrow.position.set(195, 534 - up);
+    this.overlay.addChild(
+      date, score, best,
+      ...this.orangeLine(`+${BANHO_REWARD} do Banho do Dia`, 428 - up),
+      ...this.orangeLine(`+${fmt(this.game.oranges)} nesta partida`, 456 - up),
+      this.streakLine(this.banho.streak, 496 - up),
+      tomorrow,
+    );
+    if (card) this.overlay.addChild(...this.shareButton(504));
+    this.overlay.addChild(...this.panelButton(564, 'Voltar ao Clássico', !card, () => this.leaveBanho()));
+    this.bandPanel = 'end';
+    if (!refresh) this.fadeInOverlay();
+  }
+
+  /** A linha "Melhor que N% dos jogadores" do ultimo Banho guardado; null sem faixa. */
+  private bandLine(): Text | null {
+    const band = this.banho.band;
+    return isBand(band) ? label(bandText(band), 15, COLORS.ink, '700') : null;
+  }
+
+  /** O codigo anonimo do jogador, sorteado na primeira vez. */
+  private playerId(): string {
+    let id = storageGet(PLAYER_KEY);
+    if (!isPlayerId(id)) {
+      id = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : newPlayerId();
+      storageSet(PLAYER_KEY, id);
+    }
+    return id;
+  }
+
+  /**
+   * Conversa com o servidor do Banho, se ha endereco: manda o ultimo Banho, quando ele espera envio, ou (com
+   * `refresh`) pergunta a faixa de agora. Sem rede, nada muda e o envio fica pendente. A resposta entra no guardado
+   * e, se a faixa mudou com o painel do Banho aberto, o painel e o cartao sao refeitos com ela.
+   */
+  private syncPlacar(refresh: boolean): void {
+    const last = this.banho.last;
+    if (!SERVER || this.placarBusy || !last) return;
+    const pending = this.banho.pending === true;
+    if (!pending && !refresh) return;
+    this.placarBusy = true;
+    const day = last.day;
+    const fetcher = (url: string, init?: RequestInit) => window.fetch(url, init);
+    const request = pending ? sendBanho(SERVER, this.playerId(), last, fetcher) : fetchRank(SERVER, this.playerId(), day, fetcher);
+    void request.then((outcome) => {
+      this.placarBusy = false;
+      if (outcome.kind === 'offline') return;
+      // le de novo o guardado: outra aba pode ter mudado o Banho (sem armazenamento, vale o da memoria)
+      const text = storageGet(BANHO_KEY);
+      const stored = text === null ? this.banho : parseBanho(text);
+      if (!pending && outcome.kind === 'refused') {
+        // o servidor nao tem este Banho (o placar foi apagado, por exemplo): manda de novo
+        if (stored.last?.day !== day) return;
+        this.banho = { ...stored, pending: true };
+        storageSet(BANHO_KEY, serializeBanho(this.banho));
+        this.syncPlacar(false);
+        return;
+      }
+      const next = settleBanho(stored, day, outcome.kind === 'ok' ? outcome.band : null);
+      // a primeira faixa que chega para o dia (a que o jogador viu); as mudancas depois nao contam
+      if (outcome.kind === 'ok' && outcome.band !== null) {
+        this.medicao.registrarUmaVez('banho_faixa', day, { dia: day, faixa: outcome.band, jogadores: outcome.players });
+      }
+      const changed = next.band !== this.banho.band;
+      this.banho = next;
+      storageSet(BANHO_KEY, serializeBanho(next));
+      if (changed) this.refreshBandPanel();
+    });
+  }
+
+  /** A faixa chegou ou mudou: refaz, sem animar, o painel do Banho que estiver aberto (e o cartao dele). */
+  private refreshBandPanel(): void {
+    if (this.bandPanel === 'end') this.showBanhoEnd(true);
+    else if (this.bandPanel === 'played') this.showBanho(true);
+  }
+
+  /**
+   * O cartao do ultimo Banho terminado, tirado so do que esta guardado (o fim do Banho e o painel de "ja jogado hoje"
+   * fazem o mesmo). O PNG comeca a ser desenhado ja, para estar pronto no toque: o menu de compartilhar so abre logo
+   * depois de um gesto. Null quando o guardado nao se refaz: entao o painel fica sem "Compartilhar".
+   */
+  private prepareCard(): BanhoCard | null {
+    const job = ++this.cardJob;
+    this.card = banhoCard(this.banho, this.bando);
+    this.cardBlob = null;
+    if (this.card) {
+      drawBanhoCard(this.card).then(
+        (blob) => {
+          if (job === this.cardJob) this.cardBlob = blob;
+        },
+        () => {},
+      );
+    }
+    return this.card;
+  }
+
+  /** O botao "Compartilhar" do cartao. Sem o menu do sistema a imagem e baixada, e o botao diz "Imagem salva". */
+  private shareButton(y: number): [Graphics, Text] {
+    const [button, caption] = this.panelButton(y, 'Compartilhar', true, () => {
+      const card = this.card;
+      if (!card || this.sharing) return;
+      this.sharing = true;
+      const share = (blob: Blob) =>
+        shareBanhoCard(blob, card)
+          .then((outcome) => {
+            this.medicao.registrar('compartilhar', { resultado: SHARE_RESULTS[outcome] });
+            if (outcome !== 'saved' || caption.destroyed) return;
+            caption.text = 'Imagem salva';
+            this.tweens.after(2000, () => {
+              if (!caption.destroyed) caption.text = 'Compartilhar';
+            });
+          })
+          .catch(() => {})
+          .finally(() => (this.sharing = false));
+      // com o PNG pronto, o menu abre dentro do toque; senao espera o desenho (e, se o navegador recusar, baixa)
+      if (this.cardBlob) void share(this.cardBlob);
+      else drawBanhoCard(card).then(share, () => (this.sharing = false));
+    });
+    return [button, caption];
   }
 
   // ---------- ajudas pagas com laranjinhas ----------
@@ -1399,7 +2044,7 @@ export class GameView {
    */
   private refreshSwap(): void {
     const button = this.swapButton;
-    button.visible = this.shopButton.visible && this.tutorial === null;
+    button.visible = this.shopButton.visible && this.tutorial === null && !this.inBanho;
     if (!button.visible) return;
     const missing = missingForHelp(this.wallet, 'troca');
     const armed = this.swapArmedUntil > 0 && missing === 0;
@@ -1417,7 +2062,7 @@ export class GameView {
    */
   private refreshShower(): void {
     const button = this.showerButton;
-    button.visible = this.shopButton.visible && this.tutorial === null;
+    button.visible = this.shopButton.visible && this.tutorial === null && !this.inBanho;
     if (!button.visible) return;
     const missing = missingForHelp(this.wallet, 'chuveirada');
     const price = this.aiming ? null : missing > 0 ? `faltam ${fmt(missing)}` : fmt(HELP_PRICES.chuveirada);
@@ -1538,6 +2183,7 @@ export class GameView {
     this.cancelAim();
     if (!result) return;
     this.spend(pay.wallet, HELP_PRICES.chuveirada);
+    this.medicao.registrar('compra', { item: 'chuveirada', preco: HELP_PRICES.chuveirada });
     this.syncBoard();
     this.lightArea(area);
     this.rain(area);
@@ -1597,6 +2243,7 @@ export class GameView {
       return;
     }
     this.spend(pay.wallet, HELP_PRICES.troca);
+    this.medicao.registrar('compra', { item: 'troca', preco: HELP_PRICES.troca });
     // as pecas antigas afundam na agua da bandeja e as novas sobem no lugar
     this.trayViews.forEach((view, i) => {
       if (!view) return;
@@ -1629,6 +2276,8 @@ export class GameView {
     this.closeOverlay();
     this.wake();
     this.spend(pay.wallet, HELP_PRICES.reviver);
+    this.medicao.registrar('reviver_aceito', { partida: this.matchId, forma: 'laranjinhas' });
+    this.medicao.registrar('compra', { item: 'reviver', preco: HELP_PRICES.reviver });
     this.syncBoard();
     this.popCleared(result.cleared, result.lines, result.orangesGained, BOARD_CENTER);
     this.audio?.sfx.clear(1, CLEAR_DELAY_MS / 1000);
@@ -1698,6 +2347,10 @@ export class GameView {
   // ---------- fim de partida ----------
 
   private showGameOver(): void {
+    if (this.inBanho) {
+      this.showBanhoEnd();
+      return;
+    }
     this.closeOverlay();
     // a primeira partida acabou: o album e a loja passam a aparecer
     this.unlockAlbum();
@@ -1705,13 +2358,18 @@ export class GameView {
     // o reviver so e oferecido quando o jogo consegue garantir as 3 pecas que cabem, 1 vez por partida
     const offer = this.game.canRevive();
     const missing = missingForHelp(this.wallet, 'reviver');
+    // recarregar com o painel aberto mostra o reviver de novo: o evento sai uma vez por partida
+    if (offer) this.medicao.registrarUmaVez('reviver_oferecido', this.matchId, { partida: this.matchId, forma: 'laranjinhas', falta: missing });
     // com o reviver o painel cresce para cima: "Jogar de novo" fica sempre no mesmo lugar
     const up = offer ? 76 : 0;
+    // o convite para o Banho do Dia, embaixo do "Jogar de novo", enquanto o de hoje nao foi jogado ate o fim
+    const invite = this.banhoInvite();
+    const down = invite ? 58 : 0;
     const dim = new Graphics();
     dim.rect(0, 0, W, H).fill({ color: 0x1d2a30, alpha: 0.6 });
     dim.eventMode = 'static';
     const panel = new Graphics();
-    panel.roundRect(45, 278 - up, 300, 262 + up, 24).fill(COLORS.white);
+    panel.roundRect(45, 278 - up, 300, 262 + up + down, 24).fill(COLORS.white);
     panel.eventMode = 'none';
     const title = label('Fim do banho', 24, COLORS.ink, '700');
     title.position.set(195, 320 - up);
@@ -1740,6 +2398,7 @@ export class GameView {
     buttonText.position.set(195, 492);
     this.overlay.addChild(dim, panel, title, score, best, earned, earnedIcon, button, buttonText);
     if (offer) this.overlay.addChild(this.reviveButton(missing), this.reviveNote());
+    if (invite) this.overlay.addChild(...invite);
     this.overlay.alpha = 0;
     this.tweens.add(220, (p) => (this.overlay.alpha = p));
   }
@@ -1785,6 +2444,7 @@ export class GameView {
 
   /** A partida bateu o recorde (vale tambem a primeira partida com pontos). */
   private isRecord(): boolean {
+    if (this.inBanho) return this.game.score > this.banhoBestBefore;
     return this.game.score >= this.record && this.game.score > 0;
   }
 
@@ -1795,11 +2455,14 @@ export class GameView {
     const dim = new Graphics();
     dim.rect(0, 0, W, H).fill({ color: 0x1d2a30, alpha: 0.6 });
     dim.eventMode = 'static';
+    // com o servidor ha a terceira chave, "Dados de uso": o painel cresce uma linha, metade para cima e metade para baixo
+    const medicao = this.medicao.disponivel;
+    const grow = medicao ? 28 : 0;
     const panel = new Graphics();
-    panel.roundRect(45, 262, 300, 320, 24).fill(COLORS.white);
+    panel.roundRect(45, 262 - grow, 300, 320 + 2 * grow, 24).fill(COLORS.white);
     panel.eventMode = 'none';
     const title = label('Configurações', 24, COLORS.ink, '700');
-    title.position.set(195, 304);
+    title.position.set(195, 304 - grow);
     this.overlay.addChild(dim, panel, title);
 
     const audio = this.audio;
@@ -1809,8 +2472,9 @@ export class GameView {
           ['Efeitos', () => audio.sfx.enabled, (on) => audio.sfx.setEnabled(on)],
         ]
       : [];
+    if (medicao) switches.push(['Dados de uso', () => this.medicao.ligada, (on) => this.medicao.setLigada(on)]);
     switches.forEach(([name, isOn, set], i) => {
-      const y = 360 + i * 56;
+      const y = 360 - grow + i * 56;
       const text = label(name, 18, COLORS.ink, '700');
       text.anchor.set(0, 0.5);
       text.position.set(75, y);
@@ -1835,8 +2499,9 @@ export class GameView {
       this.overlay.addChild(text, toggle);
     });
 
+    // no Banho do Dia nao ha recomecar: e 1 tentativa por dia
     const restart = new Graphics();
-    restart.roundRect(95, 456, 200, 44, 22).fill(COLORS.white).stroke({ width: 2, color: COLORS.inkSoft });
+    restart.roundRect(95, 456 + grow, 200, 44, 22).fill(COLORS.white).stroke({ width: 2, color: COLORS.inkSoft });
     restart.eventMode = 'static';
     restart.cursor = 'pointer';
     restart.on('pointertap', () => {
@@ -1844,10 +2509,11 @@ export class GameView {
       this.newGame();
     });
     const restartText = label('Recomeçar partida', 16, COLORS.ink, '700');
-    restartText.position.set(195, 478);
+    restartText.position.set(195, 478 + grow);
+    restart.visible = restartText.visible = !this.inBanho;
 
     const close = new Graphics();
-    close.roundRect(95, 514, 200, 48, 24).fill(COLORS.orange);
+    close.roundRect(95, 514 + grow, 200, 48, 24).fill(COLORS.orange);
     close.eventMode = 'static';
     close.cursor = 'pointer';
     close.on('pointertap', () => {
@@ -1855,7 +2521,7 @@ export class GameView {
       this.closeOverlay();
     });
     const closeText = label('Fechar', 18, COLORS.white, '700');
-    closeText.position.set(195, 538);
+    closeText.position.set(195, 538 + grow);
 
     this.overlay.addChild(restart, restartText, close, closeText);
     this.overlay.alpha = 0;
@@ -1933,21 +2599,45 @@ export class GameView {
   }
 
   private closeOverlay(): void {
+    this.bandPanel = null;
     this.overlay.removeChildren().forEach((c) => c.destroy({ children: true }));
   }
 
-  /** Comeca outra partida. Com `guided`, comeca pela partida de estreia com a jogada guiada. */
+  /**
+   * Comeca outra partida do Classico. Com `guided`, comeca pela partida de estreia com a jogada guiada. Chamada no
+   * meio de um Banho do Dia ("Ver a jogada guiada"), sai dele: o Banho ja esta guardado e continua depois.
+   */
+  /** O codigo da partida na tela, para os eventos da medicao. */
+  private get matchId(): string {
+    return partidaId(this.game.mode, this.game.seed, this.banhoDay);
+  }
+
+  /** Uma partida nova comecou (nao uma guardada que continua). */
+  private logMatchStart(): void {
+    this.medicao.registrar('partida_inicio', { partida: this.matchId, modo: this.game.mode });
+  }
+
   newGame(guided = false): void {
+    // a estreia revista vem sem a laranjinha da linha: senao cada revisao renderia uma para a carteira
+    this.banhoDay = null;
+    this.startGame(guided ? Game.restore(tutorialSnapshot(newSeed(), false)) : new Game(newSeed()), guided);
+    this.logMatchStart();
+  }
+
+  /** Poe `game` na tela no lugar da partida atual (nova ou retomada), parando os efeitos da anterior. */
+  private startGame(game: Game, guided: boolean): void {
     this.closeOverlay();
     this.tutorial = guided ? 'drag' : null;
     this.handClock = 0;
     this.targetHint.clear();
     this.hand.visible = false;
-    this.setCaption(guided ? CAPTION_DRAG : '');
-    // a estreia revista vem sem a laranjinha da linha: senao cada revisao renderia uma para a carteira
-    this.game = guided ? Game.restore(tutorialSnapshot(newSeed(), false)) : new Game(newSeed());
-    this.shownScore = 0;
-    this.scared = false;
+    if (guided) this.setCaption(CAPTION_DRAG);
+    else if (this.caption.alpha > 0) this.setCaption('');
+    this.game = game;
+    this.medicao.naTela(this.matchId);
+    this.shownScore = game.score;
+    this.scoreText.text = fmt(game.score);
+    this.scared = occupancy(game.board) > SCARED_OCCUPANCY;
     this.drag = null;
     this.ghost.clear();
     // os efeitos da partida anterior param na hora
@@ -2029,6 +2719,12 @@ export class GameView {
     }
 
     this.animateHints(ms);
+    // o dia pode virar com o jogo aberto: as missoes trocam sem esperar a proxima jogada
+    this.missionClock += ms;
+    if (this.missionClock >= DAY_CHECK_MS) {
+      this.missionClock = 0;
+      this.syncMissionDay();
+    }
     if (this.swapArmedUntil > 0 && this.time >= this.swapArmedUntil) this.disarmSwap();
 
     for (const row of this.tiles) for (const tile of row) if (tile.visible) tile.animate(this.time);

@@ -1,0 +1,34 @@
+# O Worker do Banho do Dia. Localmente: `npm run servidor` (D1 local, sem conta da Cloudflare).
+# A versao publicada esta no [env.publicado] abaixo (o D1 da conta). O id "local" daqui serve so ao D1 local.
+name = "capivara-blocos"
+main = "src/worker.ts"
+compatibility_date = "2026-11-01"
+send_metrics = false
+
+[[d1_databases]]
+binding = "DB"
+database_name = "capivara-blocos"
+database_id = "local"
+migrations_dir = "migrations"
+
+# A versao publicada (capivara.maonarodaweb.com.br): o Worker e o jogo no mesmo deploy, para irem sempre na mesma
+# versao. O jogo fica em / (os arquivos de dist-publicado, sem gastar CPU do Worker) e o placar em /daily/* e /eventos.
+#   npm run publicar:banco    # migracoes no D1 da conta (--remote)
+#   npm run publicar          # build com .env.publicado e deploy
+# Os bindings nao sao herdados do topo: o D1 vem repetido aqui, com o id real.
+[env.publicado]
+name = "capivara-blocos"
+routes = [{ pattern = "capivara.maonarodaweb.com.br", custom_domain = true }]
+workers_dev = false
+
+[env.publicado.assets]
+directory = "../dist-publicado"
+
+[env.publicado.observability]
+enabled = true
+
+[[env.publicado.d1_databases]]
+binding = "DB"
+database_name = "capivara-blocos"
+database_id = "d279163b-e68c-44a4-a385-09e500bffc7d"
+migrations_dir = "migrations"

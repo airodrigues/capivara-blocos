@@ -1,0 +1,5 @@
+# Cabecalhos dos arquivos do jogo publicado (npm run publicar), lidos pelos assets do Worker.
+# no-transform: a Cloudflare nao injeta o script do Web Analytics da zona (o dono pediu tirar so deste jogo).
+# O resto e o padrao dos assets: o navegador confere a versao a cada abertura, e um deploy novo chega na hora.
+/*
+  Cache-Control: public, max-age=0, must-revalidate, no-transform

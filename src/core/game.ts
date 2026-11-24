@@ -2,10 +2,16 @@ import { canPlace, clearArea, clearLines, createBoard, fitsAnywhere, fullLines, 
 import { shapeById } from './pieces';
 import { createRng, type Rng } from './rng';
 import { EMPTY_BOARD_BONUS, moveScore, nextCombo } from './scoring';
-import { FRIEND_COUNT, fittingTray, friendForTray, nextTray, trayFitsInSomeOrder, type Piece } from './spawner';
+import { DEFAULT_SPAWN_RULES, FRIEND_COUNT, dailyTray, fittingTray, friendForTray, nextTray, trayFitsInSomeOrder, type Piece, type SpawnRules } from './spawner';
 
 /** Quantas fileiras ou colunas o reviver limpa: as mais cheias. */
 export const REVIVE_LINES = 2;
+
+/**
+ * O modo da partida. No Classico o gerador olha o tabuleiro e as ajudas valem; no Banho do Dia as bandejas sao as
+ * mesmas para todo mundo (ver `dailyTray`) e nao ha ajuda.
+ */
+export type GameMode = 'classico' | 'banho';
 
 export interface Move {
   /** Posicao da peca na bandeja: 0, 1 ou 2. */
@@ -68,11 +74,14 @@ export interface GameSnapshot {
   moves: Move[];
   /** O reviver ja foi usado nesta partida. Partida salva antes de existirem as ajudas nao traz o campo. */
   revived?: boolean;
+  /** O modo. Partida salva antes de existir o Banho do Dia nao traz o campo: e do Classico. */
+  mode?: GameMode;
 }
 
-/** Uma partida do modo Classico. Nao depende de tela: so de semente e jogadas. */
+/** Uma partida, do Classico ou do Banho do Dia. Nao depende de tela: so de semente, modo e jogadas. */
 export class Game {
   readonly seed: number;
+  readonly mode: GameMode;
   board: Board = createBoard();
   tray: (Piece | null)[] = [];
   score = 0;
@@ -85,15 +94,25 @@ export class Game {
   /** O reviver vale 1 vez por partida. */
   revived = false;
   private rng: Rng;
+  /** As regras do gerador do Classico. O jogo usa sempre as padrao; so o robo de economia passa outras. */
+  private readonly rules: SpawnRules;
 
-  constructor(seed: number) {
+  constructor(seed: number, mode: GameMode = 'classico', rules: SpawnRules = DEFAULT_SPAWN_RULES) {
     this.seed = seed;
+    this.mode = mode;
+    this.rules = rules;
     this.rng = createRng(seed);
-    this.tray = nextTray(this.board, this.rng, this.trayNumber, friendForTray(this.seed, this.trayNumber));
+    this.tray = this.drawTray();
+  }
+
+  /** A bandeja nova: no Banho, a da agenda do dia; no Classico, a do gerador, que olha o tabuleiro. */
+  private drawTray(): Piece[] {
+    if (this.mode === 'banho') return dailyTray(this.seed, this.trayNumber);
+    return nextTray(this.board, this.rng, this.trayNumber, friendForTray(this.seed, this.trayNumber), this.rules);
   }
 
   static restore(s: GameSnapshot): Game {
-    const g = new Game(s.seed);
+    const g = new Game(s.seed, s.mode === 'banho' ? 'banho' : 'classico');
     g.rng = createRng(s.rngState);
     // partida salva antes de existirem os visuais e os amigos nao traz os campos: as capivaras dela ficam sem nada
     g.board = s.board.map((row) =>
@@ -136,6 +155,7 @@ export class Game {
       over: this.over,
       moves: this.moves.map((m) => ({ ...m })),
       revived: this.revived,
+      mode: this.mode,
     };
   }
 
@@ -178,14 +198,14 @@ export class Game {
     const newTray = this.tray.every((p) => p === null);
     if (newTray) {
       this.trayNumber += 1;
-      this.tray = nextTray(this.board, this.rng, this.trayNumber, friendForTray(this.seed, this.trayNumber));
+      this.tray = this.drawTray();
     }
     this.over = !this.tray.some((p) => p !== null && fitsAnywhere(this.board, p.shape));
 
     return { placed, lines, cleared, scoreGained, orangesGained, combo: this.combo, emptyBoardBonus, newTray, over: this.over };
   }
 
-  // ---------- ajudas (so no Classico) ----------
+  // ---------- ajudas (so no Classico: no Banho do Dia todas dizem que nao podem) ----------
   // As ajudas mudam o tabuleiro e a bandeja sem ser jogada: ficam guardadas na partida salva (`snapshot`), com o
   // gerador de onde parou, mas nao entram em `moves`. `replay` ainda nao refaz uma partida que usou ajuda.
 
@@ -204,7 +224,7 @@ export class Game {
 
   /** A troca de bandeja pode ser usada: a partida esta em andamento e da para garantir 3 pecas que cabem. */
   canSwapTray(): boolean {
-    return !this.over && Game.fitsThree(this.board);
+    return this.mode === 'classico' && !this.over && Game.fitsThree(this.board);
   }
 
   /**
@@ -229,7 +249,7 @@ export class Game {
    * garantir 3 pecas que cabem. O jogo confere isto antes de oferecer; se nao puder garantir, nao oferece.
    */
   canRevive(): boolean {
-    return this.over && !this.revived && Game.fitsThree(this.revivedBoard().board);
+    return this.mode === 'classico' && this.over && !this.revived && Game.fitsThree(this.revivedBoard().board);
   }
 
   /**
@@ -255,7 +275,7 @@ export class Game {
 
   /** A chuveirada pode ser usada na casa (col, row): a partida esta em andamento e ha capivara na area dela. */
   canShower(col: number, row: number): boolean {
-    return !this.over && (this.showered(col, row)?.cleared.length ?? 0) > 0;
+    return this.mode === 'classico' && !this.over && (this.showered(col, row)?.cleared.length ?? 0) > 0;
   }
 
   /**
@@ -282,9 +302,9 @@ export class Game {
   }
 }
 
-/** Refaz uma partida a partir da semente e da lista de jogadas. E o que o servidor vai usar para conferir placar. */
-export function replay(seed: number, moves: Move[]): Game {
-  const game = new Game(seed);
+/** Refaz uma partida a partir da semente, do modo e da lista de jogadas. E o que o servidor vai usar para conferir placar. */
+export function replay(seed: number, moves: Move[], mode: GameMode = 'classico'): Game {
+  const game = new Game(seed, mode);
   moves.forEach((m, i) => {
     if (game.play(m.tray, m.col, m.row) === null) throw new Error(`Jogada ${i} invalida na reexecucao`);
   });
