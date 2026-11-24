@@ -18,7 +18,8 @@ const value = (name: string) => {
   return i >= 0 ? args[i + 1] : undefined;
 };
 
-const NOMES = ['primeira_abertura', 'abertura', 'primeira_limpeza', 'sessao', 'banho_inicio', 'banho_fim', 'compartilhar'];
+// partida_fim so serve para saber quem jogou (servidor/src/numeros.ts)
+const NOMES = ['primeira_abertura', 'abertura', 'primeira_limpeza', 'sessao', 'partida_fim', 'banho_inicio', 'banho_fim', 'compartilhar'];
 const sql = `SELECT jogador, nome, dados, dia FROM eventos WHERE nome IN (${NOMES.map((n) => `'${n}'`).join(', ')})`;
 // o wrangler do projeto, chamado pelo Node e sem shell: assim o SQL chega inteiro como um argumento so
 const wrangler = ['node_modules/wrangler/bin/wrangler.js', 'd1', 'execute', 'capivara-blocos', '--config', 'servidor/wrangler.toml', '--json', '--command', sql];
@@ -57,9 +58,14 @@ linha('Banho do Dia, entre quem voltou', n.banhoVoltou, pct(n.banhoVoltou.valor)
 
 console.log('\nApoio');
 console.log(`  jogadores com estreia: ${n.apoio.jogadores}`);
+console.log(`  estrearam sem nenhuma jogada (fora das contas): ${n.apoio.semJogada}`);
 console.log(`  sessão mediana: ${min(n.apoio.sessaoMedianaMin)}`);
 console.log(`  concluiu o Banho, entre quem voltou: ${pct(n.apoio.banhoConcluidoVoltou)}`);
 const share = Object.entries(n.apoio.compartilhar).map(([k, v]) => `${k} ${v}`);
 console.log(`  compartilhar: ${share.length > 0 ? share.join(', ') : 'nenhum'}`);
 console.log('\nQuem desliga "Dados de uso" para de mandar eventos e conta como quem não voltou (puxa a retenção para baixo).');
-console.log('Ficam fora: aparelhos de antes da medição (sem primeira_abertura), robôs robo-teste-' + (ignorar.size > 0 ? ` e ${ignorar.size} código(s) de --ignorar.` : '.'));
+console.log(
+  'Ficam fora: aparelhos de antes da medição (sem primeira_abertura), robôs robo-teste-' +
+    (ignorar.size > 0 ? `, ${ignorar.size} código(s) de --ignorar` : '') +
+    ` e ${n.apoio.semJogada} que estrearam sem nenhuma jogada (sem primeira_limpeza, partida_fim, banho_inicio nem sessão de mais de 60 s).`,
+);

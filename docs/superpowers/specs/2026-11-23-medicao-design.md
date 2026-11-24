@@ -120,6 +120,11 @@ A medição existe para que esses cinco números saiam confiáveis, e o dono con
 
 - **Estreia de um jogador:** o dia de Brasília do `primeira_abertura` dele.
   - Jogadores sem `primeira_abertura` ficam fora de todos os números. São os aparelhos que já tinham o jogo antes da medição, como os do dono.
+- **Só conta quem jogou:** quem estreou sem nenhuma jogada fica fora de todos os números, e o comando mostra quantos foram.
+  - Jogada é ter `primeira_limpeza`, `partida_fim`, `banho_inicio` ou uma `sessao` de mais de 60 s.
+  - Sem toque, o relógio da sessão para 60 s depois da abertura. Recarregar a página ou voltar à aba também reinicia esses 60 s, então uma sessão maior é quase sempre de quem tocou, mas não sempre.
+  - Motivo: no dia da publicação, robôs de busca abriram o jogo e mandaram só `primeira_abertura`, `abertura` e `partida_inicio`, às vezes com uma `sessao` de poucos segundos. Cada um contava como jogador que nunca voltou.
+  - Efeito colateral aceito pelo dono (24/11): quem mexeu em peças por menos de 60 s, não limpou fileira e saiu também fica fora, o que puxa um pouco para cima a retenção e a limpeza em 30 s.
 - **Dia ativo:** um dia em que o jogador começou uma sessão, ou seja, o dia de um `abertura` (ou do `primeira_abertura`).
   - Só o começo conta: quem estreia às 23h50 e joga sem parar até 0h20 não "voltou no dia seguinte".
   - `abertura` vai na fila logo que a sessão começa, e não depende do fim da sessão ser mandado.
@@ -134,7 +139,7 @@ A medição existe para que esses cinco números saiam confiáveis, e o dono con
 | Banho do Dia entre quem voltou | parte com pelo menos um `banho_inicio` em qualquer dia | quem teve algum dia ativo depois da estreia |
 
 - **O comando imprime, para cada número:** o valor, o tamanho do grupo e o veredito pelas faixas do plano (seguir, ajustar e testar de novo, repensar).
-  - Também imprime, como apoio: jogadores com estreia, a duração mediana da sessão, a parte que concluiu o Banho entre quem voltou e os resultados do `compartilhar`.
+  - Também imprime, como apoio: jogadores com estreia, quantos estrearam sem jogada, a duração mediana da sessão, a parte que concluiu o Banho entre quem voltou e os resultados do `compartilhar`.
 - **De onde lê:** por padrão, o D1 local (`--local`). Com `--remote`, o publicado.
 - **Robôs:** jogadores com código começando por `robo-teste-` ficam de fora, para os robôs da publicação não contarem.
 - **`--ignorar <código>[,<código>...]`** tira das contas os aparelhos do dono ou de quem ajuda, quando abertos num navegador limpo. O código está em `localStorage['capivara-blocos.jogador']`. (Escolha minha.)

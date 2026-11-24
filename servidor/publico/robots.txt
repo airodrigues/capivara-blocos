@@ -1,0 +1,3 @@
+# O jogo publicado nao entra na busca: robos que abrem a pagina rodam o jogo e mandam eventos de medicao.
+User-agent: *
+Disallow: /

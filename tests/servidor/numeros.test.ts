@@ -4,8 +4,10 @@ import { cincoNumeros, somaDias, type Linha } from '../../servidor/src/numeros';
 const HOJE = '2026-12-10';
 const j = (n: number) => `jogador-${String(n).padStart(10, '0')}`;
 const ev = (jogador: string, nome: string, dia: string, dados: Record<string, unknown> = {}): Linha => ({ jogador, nome, dados: JSON.stringify(dados), dia });
-/** Um jogador que estreou em `dia`: primeira_abertura e abertura no mesmo dia. */
-const estreia = (jogador: string, dia: string): Linha[] => [ev(jogador, 'primeira_abertura', dia), ev(jogador, 'abertura', dia)];
+/** So abriu o jogo em `dia`: primeira_abertura, abertura e partida_inicio, sem jogada (o robo do Google, por exemplo). */
+const abriu = (jogador: string, dia: string): Linha[] => [ev(jogador, 'primeira_abertura', dia), ev(jogador, 'abertura', dia), ev(jogador, 'partida_inicio', dia)];
+/** Um jogador que estreou em `dia` e jogou uma partida ate o fim no mesmo dia. */
+const estreia = (jogador: string, dia: string): Linha[] => [...abriu(jogador, dia), ev(jogador, 'partida_fim', dia)];
 
 describe('somaDias', () => {
   test('anda no calendario, virando mes e ano', () => {
@@ -164,5 +166,55 @@ describe('os cinco numeros', () => {
       { jogador: j(1), nome: 'compartilhar', dados: '{quebrado', dia: '2026-12-01' },
     ];
     expect(cincoNumeros(linhas, HOJE).apoio.compartilhar).toEqual({ compartilhou: 2, salvou: 1, '?': 1 });
+  });
+
+  test('quem so abriu o jogo, sem jogada, fica fora de todos os numeros e e contado a parte', () => {
+    const linhas = [
+      ...estreia(j(1), '2026-12-01'),
+      ev(j(1), 'abertura', '2026-12-02'),
+      ...abriu(j(2), '2026-12-01'),
+      // o robo volta no dia seguinte e no 7o dia, com uma sessao curta: nada disso conta
+      ev(j(2), 'abertura', '2026-12-02'),
+      ev(j(2), 'abertura', '2026-12-08'),
+      ev(j(2), 'sessao', '2026-12-01', { segundos: 2, inicio: 1 }),
+      ev(j(2), 'banho_fim', '2026-12-02'),
+    ];
+    const n = cincoNumeros(linhas, HOJE);
+    expect(n.apoio.jogadores).toBe(1);
+    expect(n.apoio.semJogada).toBe(1);
+    expect(n.diaSeguinte.grupo).toBe(1);
+    expect(n.diaSeguinte.valor).toBe(100);
+    expect(n.seteDias.grupo).toBe(1);
+    expect(n.limpeza30.grupo).toBe(1);
+    expect(n.banhoVoltou.grupo).toBe(1);
+    expect(n.sessaoMin.grupo).toBe(0);
+  });
+
+  test('jogada e primeira_limpeza, partida_fim, banho_inicio ou uma sessao de mais de 60 s', () => {
+    const linhas = [
+      ...abriu(j(1), '2026-12-01'),
+      ev(j(1), 'primeira_limpeza', '2026-12-01', { segundos: 12 }),
+      ...abriu(j(2), '2026-12-01'),
+      ev(j(2), 'partida_fim', '2026-12-03'),
+      ...abriu(j(3), '2026-12-01'),
+      ev(j(3), 'banho_inicio', '2026-12-01'),
+      ...abriu(j(4), '2026-12-01'),
+      ev(j(4), 'sessao', '2026-12-01', { segundos: 61, inicio: 1 }),
+      // sem toque o relogio do jogo para em 60 s: 60 s ainda nao prova jogada
+      ...abriu(j(5), '2026-12-01'),
+      ev(j(5), 'sessao', '2026-12-01', { segundos: 60, inicio: 1 }),
+      ...abriu(j(6), '2026-12-01'),
+      ev(j(6), 'sessao', '2026-12-01', { segundos: 2, inicio: 1 }),
+    ];
+    const n = cincoNumeros(linhas, HOJE);
+    expect(n.apoio.jogadores).toBe(4);
+    expect(n.apoio.semJogada).toBe(2);
+    expect(n.sessaoMin.grupo).toBe(1);
+    expect(n.sessaoMin.valor).toBeCloseTo(61 / 60);
+  });
+
+  test('robo-teste- e ignorados nao entram em semJogada', () => {
+    const linhas = [...abriu('robo-teste-abcdef123456', '2026-12-01'), ...abriu(j(1), '2026-12-01'), ...abriu(j(2), '2026-12-01')];
+    expect(cincoNumeros(linhas, HOJE, new Set([j(1)])).apoio.semJogada).toBe(1);
   });
 });
