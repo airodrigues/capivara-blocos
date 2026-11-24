@@ -55,7 +55,7 @@ describe('enviar o Banho', () => {
   test('recusa de vez so quando o proprio servidor diz que nunca aceita (dia que passou, partida, envio estragado)', async () => {
     for (const [status, error] of [[422, 'dia'], [422, 'partida'], [400, 'formato'], [400, 'jogador'], [413, 'tamanho']] as const) {
       const { fetcher } = fake(reply(status, { error }));
-      expect(await sendBanho('http://s', PLAYER, result, fetcher), `${status} ${error}`).toEqual({ kind: 'refused' });
+      expect(await sendBanho('http://s', PLAYER, result, fetcher), `${status} ${error}`).toEqual({ kind: 'refused', error });
     }
   });
 
@@ -92,7 +92,7 @@ describe('perguntar a faixa', () => {
   });
 
   test('o servidor nao tem o Banho desse jogador: recusa (e o jogo manda de novo)', async () => {
-    expect(await fetchRank('http://s', PLAYER, '2026-11-23', fake(reply(404, { error: 'sem-placar' })).fetcher)).toEqual({ kind: 'refused' });
+    expect(await fetchRank('http://s', PLAYER, '2026-11-23', fake(reply(404, { error: 'sem-placar' })).fetcher)).toEqual({ kind: 'refused', error: 'sem-placar' });
   });
 
   test('404 que nao e do servidor (pagina de erro do dominio): sem rede, a faixa guardada fica', async () => {

@@ -14,7 +14,7 @@ interface Sent {
 }
 
 /** Armazenamento, relogio e `fetch` de mentira. `status` muda a resposta; `offline` faz o `fetch` falhar. */
-function setup(opts: { base?: string | null; store?: Map<string, string>; throwing?: boolean } = {}) {
+function setup(opts: { base?: string | null; store?: Map<string, string>; throwing?: boolean; abertura?: Record<string, string | number | boolean> } = {}) {
   const store = opts.store ?? new Map<string, string>();
   const env = {
     t: Date.UTC(2026, 10, 23, 15),
@@ -42,6 +42,7 @@ function setup(opts: { base?: string | null; store?: Map<string, string>; throwi
     },
     player: () => PLAYER,
     randomId: () => `evento-${String(++env.n).padStart(6, '0')}`,
+    ...(opts.abertura ? { abertura: opts.abertura } : {}),
   };
   const m = new Medicao(deps);
   const advance = (ms: number) => (env.t += ms);
@@ -49,7 +50,7 @@ function setup(opts: { base?: string | null; store?: Map<string, string>; throwi
   const sent = () => [...new Map(env.calls.flatMap((c) => c.body.events).map((e) => [e.id, e])).values()];
   const names = () => sent().map((e) => e.name);
   const queue = (): Sent[] => JSON.parse(store.get(FILA) ?? '[]');
-  return { m, deps, store, env, advance, sent, names, queue };
+  return { m, deps, store, env, advance, sent, names, queue, settle };
 }
 
 /** Deixa os envios em andamento terminarem. */
@@ -97,6 +98,17 @@ describe('a medicao', () => {
     expect(names().sort()).toEqual(['abertura', 'primeira_abertura']);
     expect(env.calls[0].body.events[0]).toMatchObject({ time: env.t, data: {} });
     expect(queue()).toEqual([]);
+  });
+
+  test('no app, a abertura leva app: true; no navegador, vai sem dados', async () => {
+    const app = setup({ abertura: { app: true } });
+    app.m.abrir(false);
+    await app.settle();
+    expect(app.sent().find((e) => e.name === 'abertura')?.data).toEqual({ app: true });
+    const web = setup();
+    web.m.abrir(false);
+    await web.settle();
+    expect(web.sent().find((e) => e.name === 'abertura')?.data).toEqual({});
   });
 
   test('abrir sem estreia nao registra primeira_abertura; abrir de novo nao repete', async () => {

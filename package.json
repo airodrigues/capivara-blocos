@@ -12,15 +12,24 @@
     "servidor": "wrangler dev --config servidor/wrangler.toml --local --port 8787",
     "servidor:banco": "wrangler d1 migrations apply capivara-blocos --config servidor/wrangler.toml --local",
     "build:publicado": "tsc --noEmit && vite build --mode publicado --outDir dist-publicado --emptyOutDir",
+    "build:app": "tsc --noEmit && vite build --mode app --outDir dist-app --emptyOutDir",
+    "app": "npm run build:app && cap sync android",
+    "app:apk": "npm run app && cd android && .\\gradlew.bat assembleDebug",
     "publicar:banco": "wrangler d1 migrations apply capivara-blocos --config servidor/wrangler.toml --env publicado --remote",
     "publicar": "npm run build:publicado && wrangler deploy --config servidor/wrangler.toml --env publicado",
     "medicao": "node ferramentas/medicao.ts",
     "robo": "node --import ./ferramentas/ts-gancho.mjs ferramentas/robo.ts"
   },
   "dependencies": {
+    "@capacitor/android": "^8.6.2",
+    "@capacitor/app": "^8.1.2",
+    "@capacitor/core": "^8.6.2",
+    "@capacitor/filesystem": "^8.1.5",
+    "@capacitor/share": "^8.0.3",
     "pixi.js": "^8.23.0"
   },
   "devDependencies": {
+    "@capacitor/cli": "^8.6.2",
     "typescript": "^7.0.2",
     "vite": "^8.3.8",
     "vite-plugin-singlefile": "^2.3.4",

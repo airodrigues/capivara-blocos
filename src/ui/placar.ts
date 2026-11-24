@@ -5,8 +5,11 @@
  */
 import { isBand, type BanhoResult } from './banho';
 
-/** O que o envio deu: a faixa (null enquanto o dia tem poucos jogadores), recusado de vez, ou sem rede (tentar depois). */
-export type PlacarOutcome = { kind: 'ok'; band: number | null; players: number } | { kind: 'refused' } | { kind: 'offline' };
+/**
+ * O que o envio deu: a faixa (null enquanto o dia tem poucos jogadores), recusado de vez (com o `error` do servidor), ou
+ * sem rede (tentar depois).
+ */
+export type PlacarOutcome = { kind: 'ok'; band: number | null; players: number } | { kind: 'refused'; error: string } | { kind: 'offline' };
 
 export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -56,7 +59,7 @@ async function outcome(request: Promise<Response>): Promise<PlacarOutcome> {
     return { kind: 'ok', band: isBand(body.band) ? body.band : null, players };
   }
   const refusals = REFUSALS[response.status];
-  return refusals && typeof body.error === 'string' && refusals.includes(body.error) ? { kind: 'refused' } : { kind: 'offline' };
+  return refusals && typeof body.error === 'string' && refusals.includes(body.error) ? { kind: 'refused', error: body.error } : { kind: 'offline' };
 }
 
 /** O `fetch` com a espera de `PLACAR_TIMEOUT_MS`: passado o tempo, o pedido e abortado (vale como sem rede). */

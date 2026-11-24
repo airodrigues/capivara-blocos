@@ -5,6 +5,7 @@
 import { albumFigureUrls } from './assets';
 import { CARD, CARD_LAYOUT, cardLines, figureName, type BanhoCard } from './cartao';
 import { COLORS } from './layout';
+import { compartilharNoApp, noApp } from './plataforma';
 
 const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 /** O lado das figuras usado no cartao: a casa tem 96 px, entao a figura so e reduzida, nunca ampliada. */
@@ -120,6 +121,7 @@ function download(blob: Blob, fileName: string): void {
  * abre o menu logo depois de um gesto. Quem desiste no menu nao recebe nada; sem o menu (ou se ele falhar), baixa.
  */
 export async function shareBanhoCard(blob: Blob, card: BanhoCard): Promise<ShareOutcome> {
+  if (noApp()) return shareInApp(blob, card);
   const file = new File([blob], card.fileName, { type: 'image/png' });
   const nav = navigator as Navigator & { canShare?: (data: ShareData) => boolean };
   if (typeof nav.share === 'function' && nav.canShare?.({ files: [file] })) {
@@ -132,4 +134,31 @@ export async function shareBanhoCard(blob: Blob, card: BanhoCard): Promise<Share
   }
   download(blob, card.fileName);
   return 'saved';
+}
+
+/** O PNG em base64, como o Filesystem do Capacitor grava. */
+function toBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).replace(/^data:[^,]*,/, ''));
+    reader.onerror = () => reject(reader.error ?? new Error('o cartao nao virou base64'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+/**
+ * No app Android a WebView nao compartilha arquivo nem baixa: a imagem vai para o cache do app e a folha do Android
+ * abre com ela (ver plataforma.ts). Os complementos so carregam no app.
+ */
+async function shareInApp(blob: Blob, card: BanhoCard): Promise<ShareOutcome> {
+  const [{ Directory, Filesystem }, { Share }] = await Promise.all([import('@capacitor/filesystem'), import('@capacitor/share')]);
+  return compartilharNoApp(await toBase64(blob).catch(() => ''), card, {
+    gravar: async (nome, base64) => {
+      if (base64 === '') throw new Error('sem imagem');
+      return (await Filesystem.writeFile({ directory: Directory.Cache, path: nome, data: base64 })).uri;
+    },
+    compartilhar: async (uri, texto) => {
+      await Share.share({ files: [uri], text: texto });
+    },
+  });
 }

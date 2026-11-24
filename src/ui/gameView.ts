@@ -19,7 +19,8 @@ import {
 import { MISSION_GOALS, MISSION_REWARD, MISSION_TITLES, advanceMissions, dayKey, parseMissions, serializeMissions, type MissionDay } from './missoes';
 import { Medicao, dadosDoFimDePartida, partidaId } from './medicao';
 import { Particles } from './particles';
-import { fetchRank, isPlayerId, newPlayerId, sendBanho } from './placar';
+import { conferirNucleo, esperaAtualizar } from './nucleo';
+import { fetchRank, isPlayerId, newPlayerId, sendBanho, type PlacarOutcome } from './placar';
 import { Tweens, ease } from './tween';
 
 const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
@@ -379,11 +380,17 @@ export class GameView {
     fetch: (url, init) => window.fetch(url, init),
     player: () => this.playerId(),
     randomId: () => (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : newPlayerId()),
+    // separa os testadores do app Android de quem joga no site
+    ...(import.meta.env.MODE === 'app' ? { abertura: { app: true } } : {}),
   });
   /** A partida da abertura e nova (estreia ou partida comecada agora), nao uma guardada que continua. */
   private freshStart = false;
   /** O painel aberto que mostra a faixa, para ser refeito quando ela chegar. */
   private bandPanel: 'end' | 'played' | null = null;
+  /** O painel aberto se fecha pelo botao voltar do Android (tem um botao que so o fecha: Fechar, Agora nao...). */
+  private backClosable = false;
+  /** No app: o site ja tem outro nucleo, e o Banho pendente espera o app ser atualizado (ver ui/nucleo.ts). */
+  private precisaAtualizar = false;
   private banhoButton = new Container();
   private banhoBack = new Graphics();
   private banhoIcon = new Graphics();
@@ -1577,6 +1584,7 @@ export class GameView {
     close.roundRect(95, 570, 200, 48, 24).fill(COLORS.orange);
     close.eventMode = 'static';
     close.cursor = 'pointer';
+    this.backClosable = true;
     close.on('pointertap', () => {
       this.sound('botao');
       this.closeOverlay();
@@ -1703,6 +1711,7 @@ export class GameView {
       date.position.set(195, top + 67);
       text('Só vale uma tentativa.\nSe você voltar ao Clássico, o Banho fica guardado e continua depois.', 420);
       this.overlay.addChild(date, ...this.panelButton(512, 'Continuar o Banho', true, () => this.closeOverlay()), ...this.panelButton(572, 'Voltar ao Clássico', false, () => this.leaveBanho()));
+      this.backClosable = true;
       this.fadeInOverlay();
       return;
     }
@@ -1713,6 +1722,7 @@ export class GameView {
       date.position.set(195, top + 67);
       text(`Seu Banho de ${shortDay(saved.day)} está guardado.\nContinue de onde parou:\nsó vale uma tentativa.`, 420);
       this.overlay.addChild(date, ...this.panelButton(512, 'Continuar o Banho', true, () => this.enterBanho()), ...this.panelButton(572, 'Agora não', false, () => this.closeOverlay()));
+      this.backClosable = true;
       this.fadeInOverlay();
       return;
     }
@@ -1738,6 +1748,7 @@ export class GameView {
       }
       if (card) this.overlay.addChild(...this.shareButton(500));
       this.overlay.addChild(...this.panelButton(560, 'Fechar', !card, () => this.closeOverlay()));
+      this.backClosable = true;
       this.bandPanel = 'played';
       if (!refresh) {
         this.fadeInOverlay();
@@ -1752,6 +1763,7 @@ export class GameView {
     // a sequencia que o Banho de hoje continua (a de ate ontem)
     if (streak > 0) this.overlay.addChild(this.streakLine(streak, 466));
     this.overlay.addChild(...this.panelButton(512, 'Começar', true, () => this.enterBanho()), ...this.panelButton(572, 'Agora não', false, () => this.closeOverlay()));
+    this.backClosable = true;
     this.fadeInOverlay();
   }
 
@@ -1864,7 +1876,9 @@ export class GameView {
   /** A linha "Melhor que N% dos jogadores" do ultimo Banho guardado; null sem faixa. */
   private bandLine(): Text | null {
     const band = this.banho.band;
-    return isBand(band) ? label(bandText(band), 15, COLORS.ink, '700') : null;
+    if (isBand(band)) return label(bandText(band), 15, COLORS.ink, '700');
+    // em 13 o aviso cabe nos 300 de largura do painel (em 15 passaria da borda)
+    return this.precisaAtualizar ? label('Atualize o app para entrar no placar de hoje', 13, COLORS.ink, '700') : null;
   }
 
   /** O codigo anonimo do jogador, sorteado na primeira vez. */
@@ -1890,10 +1904,36 @@ export class GameView {
     this.placarBusy = true;
     const day = last.day;
     const fetcher = (url: string, init?: RequestInit) => window.fetch(url, init);
-    const request = pending ? sendBanho(SERVER, this.playerId(), last, fetcher) : fetchRank(SERVER, this.playerId(), day, fetcher);
+    const server = SERVER;
+    // no app, o Banho so vai se o site ainda refaz as partidas com o mesmo nucleo; senao fica pendente
+    const allowed = pending && import.meta.env.MODE === 'app' ? conferirNucleo(server, import.meta.env.VITE_NUCLEO as string, fetcher) : Promise.resolve(true);
+    void allowed.then((ok) => {
+      if (!ok) {
+        this.placarBusy = false;
+        if (!this.precisaAtualizar) {
+          this.precisaAtualizar = true;
+          this.refreshBandPanel();
+        }
+        return;
+      }
+      this.precisaAtualizar = false;
+      this.answerPlacar(pending, day, pending ? sendBanho(server, this.playerId(), last, fetcher) : fetchRank(server, this.playerId(), day, fetcher));
+    });
+  }
+
+  /** A resposta do servidor do Banho (o envio, ou a pergunta da faixa) entra no guardado. */
+  private answerPlacar(pending: boolean, day: string, request: Promise<PlacarOutcome>): void {
     void request.then((outcome) => {
       this.placarBusy = false;
       if (outcome.kind === 'offline') return;
+      // no app, partida que nao confere e nucleo diferente: o Banho fica pendente ate o app ser atualizado
+      if (pending && import.meta.env.MODE === 'app' && esperaAtualizar(outcome)) {
+        if (!this.precisaAtualizar) {
+          this.precisaAtualizar = true;
+          this.refreshBandPanel();
+        }
+        return;
+      }
       // le de novo o guardado: outra aba pode ter mudado o Banho (sem armazenamento, vale o da memoria)
       const text = storageGet(BANHO_KEY);
       const stored = text === null ? this.banho : parseBanho(text);
@@ -2516,6 +2556,7 @@ export class GameView {
     close.roundRect(95, 514 + grow, 200, 48, 24).fill(COLORS.orange);
     close.eventMode = 'static';
     close.cursor = 'pointer';
+    this.backClosable = true;
     close.on('pointertap', () => {
       this.sound('botao');
       this.closeOverlay();
@@ -2525,9 +2566,9 @@ export class GameView {
 
     this.overlay.addChild(restart, restartText, close, closeText);
 
-    // no jogo publicado, a versao em letra pequena no rodape: mostra que um deploy novo chegou e o testador a cita
-    // ao relatar um erro (ver ui/versao.ts)
-    if (import.meta.env.MODE === 'publicado') {
+    // no jogo publicado e no app, a versao em letra pequena no rodape: mostra que um deploy novo chegou e o testador
+    // a cita ao relatar um erro (ver ui/versao.ts)
+    if (import.meta.env.MODE === 'publicado' || import.meta.env.MODE === 'app') {
       const version = label(`versão ${import.meta.env.VITE_VERSAO as string}`, 11, COLORS.inkSoft, '600');
       version.position.set(195, 572 + grow);
       this.overlay.addChild(version);
@@ -2583,6 +2624,7 @@ export class GameView {
     button.roundRect(95, 562, 200, 48, 24).fill(COLORS.orange);
     button.eventMode = 'static';
     button.cursor = 'pointer';
+    this.backClosable = true;
     button.on('pointertap', () => {
       this.sound('botao');
       this.closeOverlay();
@@ -2607,8 +2649,24 @@ export class GameView {
     this.tweens.add(200, (p) => (this.overlay.alpha = p));
   }
 
+  /**
+   * O botao voltar do Android: fecha o painel aberto como o botao dele que so o fecha, e devolve true. Sem painel, ou
+   * com um que so sai por uma escolha (o fim da partida, por exemplo), devolve false.
+   */
+  get podeVoltar(): boolean {
+    return this.backClosable;
+  }
+
+  voltar(): boolean {
+    if (!this.backClosable) return false;
+    this.sound('botao');
+    this.closeOverlay();
+    return true;
+  }
+
   private closeOverlay(): void {
     this.bandPanel = null;
+    this.backClosable = false;
     this.overlay.removeChildren().forEach((c) => c.destroy({ children: true }));
   }
 

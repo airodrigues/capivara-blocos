@@ -67,6 +67,8 @@ export interface MedicaoDeps {
   player(): string;
   /** Um id novo para um evento (8 a 64 letras, numeros ou "-"). */
   randomId(): string;
+  /** Os dados do evento `abertura` (no app Android, `{ app: true }`); sem nada, vai vazio. */
+  abertura?: EventData;
 }
 
 interface QueuedEvent {
@@ -335,7 +337,7 @@ export class Medicao {
   private startSession(now: number): void {
     this.session = { inicio: now, contado: 0, marca: now, ultimoToque: now };
     this.saveSession();
-    this.push('abertura', {}, now);
+    this.push('abertura', { ...this.deps.abertura }, now);
   }
 
   /**
