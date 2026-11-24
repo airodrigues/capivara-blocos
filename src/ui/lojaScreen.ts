@@ -1,8 +1,11 @@
 import './loja.css';
-import { CAPY_SIZES, albumFigureUrls } from './assets';
+import { CAPY_SIZES, albumFigureUrls, sceneThumbUrl } from './assets';
 import { ACCESSORIES, BANDO_MAX, type Accessory } from './bando';
+import { SCENES, SCENE_PRICES, SCENE_TITLES, missingForScene, type SceneId } from './cenarios';
 import { H, TONE_NAMES, W } from './layout';
 import { ACCESSORY_PRICES, ACCESSORY_TITLES, missingOranges, type ShopActions, type ShopState } from './loja';
+
+type Tab = 'acessorios' | 'cenarios';
 
 /** A capivara da loja e sempre a de tom caramelo, como a do album. */
 const SHOP_TONE = TONE_NAMES[1];
@@ -39,10 +42,13 @@ export class ShopScreen {
   private walletText = el('span', 'loja-saldo');
   private grid = el('ul', 'loja-grade');
   private closeButton = el('button', 'loja-fechar', 'Fechar');
-  private state: ShopState = { wallet: 0, owned: [], bando: [] };
+  /** As abas do topo: acessorios do bando e cenarios do banho. A loja sempre abre na de acessorios. */
+  private tabButtons: Record<Tab, HTMLButtonElement> = { acessorios: el('button', 'loja-aba', 'Acessórios'), cenarios: el('button', 'loja-aba', 'Cenários') };
+  private tab: Tab = 'acessorios';
+  private state: ShopState = { wallet: 0, owned: [], bando: [], scenes: { owned: ['pedra'], active: 'pedra' } };
   private actions: ShopActions | null = null;
-  /** O acessorio cujo preco foi tocado e espera o segundo toque, que confirma a compra. */
-  private confirming: Accessory | null = null;
+  /** O acessorio ou cenario cujo preco foi tocado e espera o segundo toque, que confirma a compra. */
+  private confirming: Accessory | SceneId | null = null;
   /** O toque em andamento comecou nesta tela, depois de ela abrir. */
   private pressed = false;
   private pressedOutside = false;
@@ -57,7 +63,17 @@ export class ShopScreen {
     this.wallet.append(el('span', 'loja-laranja'), this.walletText);
     const bar = el('div', 'loja-barra');
     bar.append(this.count, this.wallet);
-    panel.append(el('h2', 'loja-titulo', 'Meu bando'), bar, this.grid, this.closeButton);
+    const tabs = el('div', 'loja-abas');
+    tabs.setAttribute('role', 'tablist');
+    for (const tab of ['acessorios', 'cenarios'] as const) {
+      const button = this.tabButtons[tab];
+      button.type = 'button';
+      button.dataset.aba = tab;
+      button.setAttribute('role', 'tab');
+      button.addEventListener('click', () => this.showTab(tab));
+      tabs.append(button);
+    }
+    panel.append(el('h2', 'loja-titulo', 'Meu bando'), tabs, bar, this.grid, this.closeButton);
     this.screen.append(panel);
     this.root.append(this.screen);
     this.root.hidden = true;
@@ -85,7 +101,7 @@ export class ShopScreen {
       this.pressedOutside = false;
       if (outside) this.close();
       // tocar no painel, fora dos cartoes, desiste da compra que esperava confirmacao
-      else if (this.confirming && !(e.target as Element).closest('.loja-cartao')) {
+      else if (this.confirming && !(e.target as Element).closest('.loja-cartao, .loja-aba')) {
         this.confirming = null;
         this.render();
       }
@@ -110,6 +126,7 @@ export class ShopScreen {
     this.state = state;
     this.actions = actions;
     this.confirming = null;
+    this.tab = 'acessorios';
     this.pressed = false;
     this.pressedOutside = false;
     this.render();
@@ -121,6 +138,49 @@ export class ShopScreen {
     this.onTap();
     this.root.hidden = true;
     this.actions = null;
+  }
+
+  /** Troca de aba; a compra que esperava confirmacao e desistida. */
+  private showTab(tab: Tab): void {
+    if (tab === this.tab) return;
+    this.onTap();
+    this.tab = tab;
+    this.confirming = null;
+    this.render();
+  }
+
+  /**
+   * Toque num cenario: o que esta em uso fica como esta; o que o jogador tem entra em uso; o que falta pede a compra
+   * num toque e confirma no outro, como os acessorios. Comprado, ja entra em uso.
+   */
+  private tapScene(id: SceneId): void {
+    const actions = this.actions;
+    if (!actions) return;
+    const { wallet, scenes } = this.state;
+    if (scenes.owned.includes(id)) {
+      this.confirming = null;
+      this.state = actions.useScene(id);
+      this.render();
+      return;
+    }
+    if (missingForScene(wallet, id) > 0) {
+      this.confirming = null;
+      this.render();
+      nudge(this.wallet, 'loja-nega');
+      const short = this.grid.querySelector<HTMLElement>(`[data-scene="${id}"] .loja-falta`);
+      if (short) nudge(short, 'loja-chama');
+      return;
+    }
+    if (this.confirming !== id) {
+      this.confirming = id;
+      this.onTap();
+      this.render();
+      return;
+    }
+    this.confirming = null;
+    this.state = actions.buyScene(id);
+    this.render(this.state.scenes.owned.includes(id) ? id : null);
+    if (this.state.wallet !== wallet) nudge(this.wallet, 'loja-chama');
   }
 
   private tap(item: Accessory): void {
@@ -157,15 +217,82 @@ export class ShopScreen {
     if (this.state.wallet !== wallet) nudge(this.wallet, 'loja-chama');
   }
 
-  /** Desenha a carteira, a conta do bando e os 7 cartoes; `bought` e o acessorio que acabou de ser comprado. */
-  private render(bought: Accessory | null = null): void {
+  /**
+   * Desenha as abas, a carteira e os cartoes da aba aberta: os 7 acessorios com a conta do bando, ou os 3 cenarios.
+   * `bought` e o acessorio ou cenario que acabou de ser comprado.
+   */
+  private render(bought: Accessory | SceneId | null = null): void {
+    const { wallet, bando } = this.state;
+    const focused = (document.activeElement as HTMLElement | null)?.dataset;
+    const focusKey = focused?.item ? `[data-item="${focused.item}"]` : focused?.scene ? `[data-scene="${focused.scene}"]` : null;
+    for (const [tab, button] of Object.entries(this.tabButtons)) {
+      button.classList.toggle('loja-aba-aberta', tab === this.tab);
+      button.setAttribute('aria-selected', String(tab === this.tab));
+    }
+    this.walletText.textContent = fmt(wallet);
+    this.wallet.setAttribute('aria-label', `${fmt(wallet)} laranjinhas`);
+    this.count.textContent = this.tab === 'acessorios' ? `No bando: ${bando.length} de ${BANDO_MAX}` : '';
+    this.grid.classList.toggle('loja-grade-cenarios', this.tab === 'cenarios');
+    if (this.tab === 'acessorios') this.renderAccessories(bought);
+    else this.renderScenes(bought);
+    // os cartoes foram refeitos: o foco do teclado volta para o cartao em que estava
+    if (focusKey) this.grid.querySelector<HTMLElement>(focusKey)?.focus();
+  }
+
+  /** Os 3 cenarios, com a miniatura em pe (a cena com um tabuleirinho por cima). */
+  private renderScenes(bought: Accessory | SceneId | null): void {
+    const { wallet, scenes } = this.state;
+    this.grid.replaceChildren(
+      ...SCENES.map((id) => {
+        const title = SCENE_TITLES[id];
+        const price = SCENE_PRICES[id];
+        const has = scenes.owned.includes(id);
+        const missing = has ? 0 : missingForScene(wallet, id);
+        const state = has ? (scenes.active === id ? 'no-bando' : 'guardado') : missing > 0 ? 'caro' : this.confirming === id ? 'confirma' : 'a-venda';
+        const card = el('button', `loja-cartao loja-cenario loja-${state}${id === bought ? ' loja-novo' : ''}`);
+        card.type = 'button';
+        card.dataset.scene = id;
+        const cell = el('div', 'loja-celula loja-celula-cenario');
+        const img = el('img', 'loja-figura');
+        img.src = sceneThumbUrl(id);
+        img.alt = '';
+        img.draggable = false;
+        cell.append(img);
+        const chip = el('span', 'loja-ficha');
+        let note = '';
+        if (state === 'no-bando') {
+          chip.textContent = 'Em uso';
+          card.setAttribute('aria-label', `${title}, em uso`);
+        } else if (state === 'guardado') {
+          chip.textContent = 'Usar';
+          card.setAttribute('aria-label', `Usar ${title}`);
+        } else if (state === 'confirma') {
+          chip.textContent = 'Comprar?';
+          card.setAttribute('aria-label', `Confirmar a compra de ${title} por ${fmt(price)} laranjinhas`);
+        } else {
+          chip.append(el('span', 'loja-laranja'), el('span', '', fmt(price)));
+          if (state === 'caro') {
+            note = `faltam ${fmt(missing)}`;
+            card.setAttribute('aria-label', `${title}, ${fmt(price)} laranjinhas. Faltam ${fmt(missing)}`);
+          } else {
+            card.setAttribute('aria-label', `Comprar ${title} por ${fmt(price)} laranjinhas`);
+          }
+        }
+        card.setAttribute('aria-pressed', String(scenes.active === id));
+        card.append(cell, el('span', 'loja-nome', title), chip, el('span', 'loja-falta', note));
+        card.addEventListener('click', () => this.tapScene(id));
+        const slot = el('li', 'loja-vaga');
+        slot.append(card);
+        return slot;
+      }),
+    );
+  }
+
+  /** Os 7 acessorios sobre a capivara. */
+  private renderAccessories(bought: Accessory | SceneId | null): void {
     const { wallet, owned, bando } = this.state;
     // a celula da loja tem o dobro do lado da celula do jogo: usa a maior figura que existe, como o album
     const urls = albumFigureUrls(CAPY_SIZES[CAPY_SIZES.length - 1], SHOP_TONE);
-    const focused = (document.activeElement as HTMLElement | null)?.dataset?.item;
-    this.walletText.textContent = fmt(wallet);
-    this.wallet.setAttribute('aria-label', `${fmt(wallet)} laranjinhas`);
-    this.count.textContent = `No bando: ${bando.length} de ${BANDO_MAX}`;
     this.grid.replaceChildren(
       ...ACCESSORIES.map((item) => {
         const title = ACCESSORY_TITLES[item];
@@ -214,7 +341,5 @@ export class ShopScreen {
         return slot;
       }),
     );
-    // os cartoes foram refeitos: o foco do teclado volta para o cartao em que estava
-    if (focused) this.grid.querySelector<HTMLElement>(`[data-item="${focused}"]`)?.focus();
   }
 }

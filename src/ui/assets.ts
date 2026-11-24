@@ -1,4 +1,5 @@
 import { Texture } from 'pixi.js';
+import type { SceneId } from './cenarios';
 
 const urls = import.meta.glob('../assets/*.png', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
 /** Figuras da capivara, uma pasta por lado em pixels (geradas por ferramentas/exportar_figuras.py). */
@@ -7,6 +8,19 @@ const capyUrls = import.meta.glob('../assets/capivara/*/*.png', { eager: true, q
 const accessoryUrls = import.meta.glob('../assets/acessorios/*/*.png', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
 /** Os 12 amigos, tambem nos mesmos lados e na mesma caixa da capivara. */
 const friendUrls = import.meta.glob('../assets/amigos/*/*.png', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
+
+/** Os cenarios do banho (fundo de 1170x2532) e as miniaturas da loja (ver ferramentas/exportar_cenarios.py). */
+const sceneUrls = import.meta.glob('../assets/cenarios/*.webp', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
+
+/** O endereco da imagem de fundo do cenario. */
+export function sceneImageUrl(id: SceneId): string {
+  return sceneUrls[`../assets/cenarios/cenario_${id}.webp`];
+}
+
+/** O endereco da miniatura do cenario, para o cartao da loja. */
+export function sceneThumbUrl(id: SceneId): string {
+  return sceneUrls[`../assets/cenarios/mini_${id}.webp`];
+}
 
 export type Textures = Record<string, Texture>;
 

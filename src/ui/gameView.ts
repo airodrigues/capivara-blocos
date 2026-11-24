@@ -1,14 +1,15 @@
-import { Container, Graphics, Rectangle, Sprite, Text, type FederatedPointerEvent } from 'pixi.js';
+import { Container, Graphics, Rectangle, Sprite, Text, Texture, type FederatedPointerEvent } from 'pixi.js';
 import { Game, SIZE, TUTORIAL_MOVE, fullLines, occupancy, place, showerArea, tutorialSnapshot, type Area, type ClearedCell, type GameSnapshot, type Lines, type MoveResult, type Piece } from '../core';
 import type { Music } from '../audio/music';
 import type { Sfx } from '../audio/sfx';
 import { FRIEND_CENTERS, FRIEND_TITLES, REPEAT_ORANGES, collectFriend, friendByNumber, parseAlbum, type Friend } from './album';
-import type { Textures } from './assets';
+import { sceneImageUrl, type Textures } from './assets';
 import { BANHO_REWARD, banhoSeed, finishBanho, isBand, longDay, parseBanho, parseBanhoGame, playedOn, serializeBanho, serializeBanhoGame, settleBanho, shortDay, streakOn, type BanhoState } from './banho';
 import { accessoryFor, parseBando, type Accessory } from './bando';
 import { bandText, banhoCard, type BanhoCard } from './cartao';
 import { drawBanhoCard, shareBanhoCard } from './cartaoTela';
 import { CapyTile } from './capyTile';
+import { SCENE_FX_EVERY, SCENE_LOOKS, SCENE_PRICES, buyScene, chooseScene, parseActiveScene, parseOwnedScenes, sceneParticle, type SceneId } from './cenarios';
 import { burstPlan, cascadeDelay, clamp, lineWord, shakeAmp, shakeOffset, squashSpring, wobble } from './fxMath';
 import { HAPTIC, buzz } from './haptics';
 import { ACCESSORY_PRICES, HELP_PRICES, buyAccessory, earnOranges, missingForHelp, ownedBando, parseOwned, parseWallet, payHelp, toggleOwned, type ShopActions, type ShopState } from './loja';
@@ -36,6 +37,12 @@ const ALBUM_OPEN_KEY = 'capivara-blocos.album-liberado';
 const WALLET_KEY = 'capivara-blocos.laranjinhas';
 /** Os acessorios que o jogador tem (os de graca e os comprados). */
 const OWNED_KEY = 'capivara-blocos.acessorios';
+/** Os cenarios do banho que o jogador tem (o banho de pedra e os comprados; ver cenarios.ts). */
+const SCENES_KEY = 'capivara-blocos.cenarios';
+/** O cenario em uso. */
+const SCENE_KEY = 'capivara-blocos.cenario';
+/** Quanto dura o esmaecimento na troca de cenario, em milissegundos. */
+const SCENE_FADE_MS = 300;
 /** Marca que o botao da loja ja apareceu neste aparelho (a primeira partida acabou). */
 const SHOP_OPEN_KEY = 'capivara-blocos.loja-liberada';
 /** As missoes do dia: a data, os 3 tipos, o progresso e o que ja foi pago (ver missoes.ts). */
@@ -322,6 +329,23 @@ export class GameView {
   private owned: Accessory[] = parseOwned(storageGet(OWNED_KEY), this.bando);
   /** A carteira de laranjinhas, que passa de uma partida para a outra. Fica guardada no aparelho. */
   private wallet = parseWallet(storageGet(WALLET_KEY));
+  /** Os cenarios que o jogador tem e o que esta em uso. Ficam guardados no aparelho. */
+  private scenesOwned: SceneId[] = parseOwnedScenes(storageGet(SCENES_KEY));
+  private scene: SceneId = parseActiveScene(storageGet(SCENE_KEY), this.scenesOwned);
+  /** O fundo creme da tela inteira, que aparece enquanto a imagem do cenario carrega. */
+  private backdrop = new Graphics();
+  /** A imagem do cenario em uso; na troca, a nova entra por cima e esmaece ate aparecer. */
+  private sceneLayer = new Container();
+  /** O efeito leve do cenario (vapor, ondinha), acima do fundo e abaixo do tabuleiro e dos botoes. */
+  private sceneFx = new Particles(12);
+  private sceneFxClock = 0;
+  private sceneFxNext = SCENE_FX_EVERY[0];
+  /** Cada troca de cenario ganha um numero: a imagem que termina de carregar depois de outra troca e descartada. */
+  private sceneAsk = 0;
+  /** A imagem que esta esmaecendo para aparecer. */
+  private sceneFading: Sprite | null = null;
+  private trayPanel = new Graphics();
+  private frame = new Graphics();
   private shopButton = new Container();
   private orangePill = new Graphics();
   /** Ajuda "troca de bandeja": a pilula embaixo da bandeja. */
@@ -434,6 +458,8 @@ export class GameView {
     // o que o jogador tem fica escrito: dai em diante o bando ja nao da acessorio a ninguem (ver `parseOwned`)
     storageSet(OWNED_KEY, JSON.stringify(this.owned));
     this.bando = ownedBando(this.bando, this.owned);
+    storageSet(SCENES_KEY, JSON.stringify(this.scenesOwned));
+    storageSet(SCENE_KEY, this.scene);
     this.missions = parseMissions(storageGet(MISSIONS_KEY), dayKey(this.now()));
     // um Banho terminado sem rede: o envio tenta de novo ao abrir o jogo
     this.syncPlacar(false);
@@ -504,17 +530,70 @@ export class GameView {
     return null;
   }
 
+  /**
+   * O fundo: o creme da tela inteira, a imagem do cenario em uso, o efeito leve e o painel da bandeja. A moldura fica
+   * com o tabuleiro, para tremer junto com ele. Moldura e bandeja tem as cores do cenario (ver `applySceneLook`).
+   */
   private buildBackground(): void {
-    const bg = new Graphics();
-    bg.rect(0, 0, W, H).fill(COLORS.background);
-    bg.roundRect(TRAY.x, TRAY.y, TRAY.w, TRAY.h, 16).fill(COLORS.tray);
-    this.root.addChild(bg);
-    // a moldura de pedra fica com o tabuleiro, para tremer junto com ele
-    const frame = new Graphics();
-    frame.roundRect(BOARD_FRAME.x, BOARD_FRAME.y, BOARD_FRAME.w, BOARD_FRAME.h, BOARD_FRAME.r).fill(COLORS.stone);
+    this.backdrop.rect(0, 0, W, H).fill(COLORS.background);
+    for (const layer of [this.backdrop, this.sceneLayer, this.sceneFx, this.trayPanel]) layer.eventMode = 'none';
+    this.root.addChild(this.backdrop, this.sceneLayer, this.sceneFx, this.trayPanel);
     this.flash.roundRect(BOARD_FRAME.x, BOARD_FRAME.y, BOARD_FRAME.w, BOARD_FRAME.h, BOARD_FRAME.r).fill(COLORS.white);
     this.flash.alpha = 0;
-    this.board.addChild(frame, this.waterLayer, this.bands, this.ghost, this.ripples, this.tileLayer, this.leavingLayer, this.flash);
+    this.board.addChild(this.frame, this.waterLayer, this.bands, this.ghost, this.ripples, this.tileLayer, this.leavingLayer, this.flash);
+    this.applySceneLook(this.scene);
+    this.showScene(this.scene);
+  }
+
+  /** Redesenha a moldura e o painel da bandeja nas cores do cenario. */
+  private applySceneLook(id: SceneId): void {
+    const look = SCENE_LOOKS[id];
+    this.frame.clear().roundRect(BOARD_FRAME.x, BOARD_FRAME.y, BOARD_FRAME.w, BOARD_FRAME.h, BOARD_FRAME.r).fill(look.frame);
+    this.trayPanel.clear().roundRect(TRAY.x, TRAY.y, TRAY.w, TRAY.h, 16).fill({ color: look.tray, alpha: look.trayAlpha });
+  }
+
+  /**
+   * Carrega a imagem do cenario e a poe por cima da atual, esmaecendo (ver `step`). Se outra troca vier antes de a
+   * imagem carregar, ela e descartada: fica sempre o ultimo cenario escolhido. Sem a imagem, fica o fundo que estava.
+   */
+  private showScene(id: SceneId): void {
+    const ask = ++this.sceneAsk;
+    const img = new Image();
+    img.src = sceneImageUrl(id);
+    img
+      .decode()
+      .then(() => {
+        if (ask !== this.sceneAsk) return;
+        const sprite = new Sprite(Texture.from(img));
+        sprite.width = W;
+        sprite.height = H;
+        sprite.alpha = 0;
+        this.sceneLayer.addChild(sprite);
+        this.sceneFading = sprite;
+      })
+      .catch(() => undefined);
+  }
+
+  /** Esmaece a imagem nova do cenario; quando ela cobre tudo, as de antes saem. */
+  private fadeScene(ms: number): void {
+    const sprite = this.sceneFading;
+    if (!sprite) return;
+    sprite.alpha = Math.min(1, sprite.alpha + ms / SCENE_FADE_MS);
+    if (sprite.alpha < 1) return;
+    this.sceneFading = null;
+    for (const old of this.sceneLayer.children.filter((child) => child !== sprite)) old.destroy({ texture: true, textureSource: true });
+  }
+
+  /** Solta uma particula do efeito leve do cenario a cada 1 a 2 segundos. */
+  private sceneEffect(ms: number): void {
+    this.sceneFx.tick(ms);
+    this.sceneFxClock += ms;
+    if (this.sceneFxClock < this.sceneFxNext) return;
+    this.sceneFxClock = 0;
+    const [min, max] = SCENE_FX_EVERY;
+    this.sceneFxNext = min + (max - min) * Math.random();
+    const { kind, options } = sceneParticle(this.scene, Math.random);
+    this.sceneFx.spawn(kind, options);
   }
 
   private buildBoard(): void {
@@ -735,6 +814,16 @@ export class GameView {
   /** Os acessorios que o jogador tem. */
   get ownedAccessories(): readonly Accessory[] {
     return this.owned;
+  }
+
+  /** O cenario em uso. */
+  get activeScene(): SceneId {
+    return this.scene;
+  }
+
+  /** Os cenarios que o jogador tem. */
+  get ownedScenes(): readonly SceneId[] {
+    return this.scenesOwned;
   }
 
   /**
@@ -1420,14 +1509,53 @@ export class GameView {
 
   /** O que a tela da loja mostra agora. */
   private get shopState(): ShopState {
-    return { wallet: this.wallet, owned: this.owned.slice(), bando: this.bando.slice() };
+    return { wallet: this.wallet, owned: this.owned.slice(), bando: this.bando.slice(), scenes: { owned: this.scenesOwned.slice(), active: this.scene } };
   }
 
   /** Abre a tela "Meu bando", que e HTML por cima do jogo. */
   private showShop(): void {
     if (this.overlay.children.length > 0 || this.drag) return;
     this.sound('botao');
-    this.shopScreen?.open(this.shopState, { buy: (item) => this.purchase(item), toggle: (item) => this.wear(item) });
+    this.shopScreen?.open(this.shopState, {
+      buy: (item) => this.purchase(item),
+      toggle: (item) => this.wear(item),
+      buyScene: (id) => this.purchaseScene(id),
+      useScene: (id) => this.useScene(id),
+    });
+  }
+
+  /** Compra um cenario com as laranjinhas da carteira; comprado, ele ja entra em uso. Sem saldo nada muda. */
+  purchaseScene(id: SceneId): ShopState {
+    const result = buyScene(this.wallet, this.scenesOwned, id);
+    if (result.bought) {
+      this.wallet = result.wallet;
+      this.scenesOwned = result.owned;
+      storageSet(WALLET_KEY, String(this.wallet));
+      storageSet(SCENES_KEY, JSON.stringify(this.scenesOwned));
+      this.switchScene(id);
+      this.refreshHud();
+      this.sound('amigo_novo');
+      this.medicao.registrar('compra', { item: `cenario_${id}`, preco: SCENE_PRICES[id] });
+    }
+    return this.shopState;
+  }
+
+  /** Poe em uso um cenario que o jogador tem; vale na hora, ate no meio da partida. */
+  useScene(id: SceneId): ShopState {
+    if (this.switchScene(id)) this.sound('botao');
+    return this.shopState;
+  }
+
+  /** Troca o cenario em uso, se o jogador o tem e ele nao e o atual. Diz se trocou. */
+  private switchScene(id: SceneId): boolean {
+    const next = chooseScene(this.scenesOwned, this.scene, id);
+    if (next === this.scene) return false;
+    this.scene = next;
+    storageSet(SCENE_KEY, next);
+    this.applySceneLook(next);
+    this.sceneFx.reset();
+    this.showScene(next);
+    return true;
   }
 
   /** Compra um acessorio com as laranjinhas da carteira; com vaga no bando ele ja entra. Sem saldo nada muda. */
@@ -2774,6 +2902,8 @@ export class GameView {
     this.time += ms;
     this.ripples.tick(ms);
     this.sparks.tick(ms);
+    this.fadeScene(ms);
+    this.sceneEffect(ms);
     this.tweens.tick(ms);
     this.swayDrag(ms);
     // a mira da chuveirada pulsa: o desenho e refeito a cada quadro

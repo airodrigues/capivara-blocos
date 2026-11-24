@@ -4,6 +4,7 @@
  * aqui fica o que o jogador tem e quanto custa o que falta. Sem DOM: a tela esta em lojaScreen.ts.
  */
 import { ACCESSORIES, toggleBando, type Accessory } from './bando';
+import type { SceneId } from './cenarios';
 
 /** Precos do plano para acessorio comum e raro. */
 export const PRICE_COMMON = 150;
@@ -31,17 +32,21 @@ export const ACCESSORY_TITLES: Record<Accessory, string> = {
   coroa: 'Coroa',
 };
 
-/** O que a tela da loja mostra: a carteira, o que o jogador tem e o bando escolhido. */
+/** O que a tela da loja mostra: a carteira, o que o jogador tem, o bando escolhido e os cenarios (ver cenarios.ts). */
 export interface ShopState {
   wallet: number;
   owned: readonly Accessory[];
   bando: readonly Accessory[];
+  scenes: { owned: readonly SceneId[]; active: SceneId };
 }
 
 /** O que a tela da loja pede ao jogo; cada pedido devolve o estado de depois dele (igual ao de antes se nada mudou). */
 export interface ShopActions {
   buy(item: Accessory): ShopState;
   toggle(item: Accessory): ShopState;
+  /** Compra o cenario e, comprado, ja o poe em uso. */
+  buyScene(id: SceneId): ShopState;
+  useScene(id: SceneId): ShopState;
 }
 
 /** Os acessorios que todo jogador tem, sem comprar. */
