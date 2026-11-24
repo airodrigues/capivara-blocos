@@ -16,8 +16,9 @@ export const TRAY_CENTERS: [number, number][] = [
 export const TRAY_SCALE = 0.6;
 /** A peca arrastada fica esta distancia acima do dedo. */
 export const DRAG_LIFT = 60;
-export const SCORE_POS = { x: 195, y: 110 };
-export const RECORD_POS = { x: 195, y: 146 };
+/** Placar e recorde no meio do espaco entre os botoes do topo (ate y 88) e as pedras do cenario (~195), a pedido do dono. */
+export const SCORE_POS = { x: 195, y: 130 };
+export const RECORD_POS = { x: 195, y: 166 };
 export const ORANGE_COUNTER = { x: 302, y: 56, w: 76, h: 32 };
 /** Botao de configuracoes: abre o painel com as chaves de som e o recomecar partida. */
 export const SETTINGS_BUTTON = { x: 12, y: 56, w: 32, h: 32 };
