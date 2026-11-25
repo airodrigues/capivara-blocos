@@ -234,10 +234,11 @@ export function mensagemDaRecusa(motivo: string): string {
 
 /**
  * A festa so sai com a resposta da partida que esta no painel de fim aberto, e so quando ela pos o jogador em 1o
- * da semana passando o proprio melhor. Resposta que chega tarde, ou de um envio da fila, nao festeja.
+ * da semana passando o proprio melhor. Resposta que chega tarde, ou de um envio da fila, nao festeja. O painel da
+ * continuacao revivida tem a mesma semente, mas diz "Partida com ajuda": tambem nao festeja.
  */
-export function festejar(resposta: RespostaRanking, envio: EnvioRanking, painelAberto: { seed: number } | null): boolean {
-  return painelAberto !== null && painelAberto.seed === envio.seed && resposta.semana.posicao === 1 && resposta.semana.novoMelhor;
+export function festejar(resposta: RespostaRanking, envio: EnvioRanking, painelAberto: { seed: number; revivida: boolean } | null): boolean {
+  return painelAberto !== null && !painelAberto.revivida && painelAberto.seed === envio.seed && resposta.semana.posicao === 1 && resposta.semana.novoMelhor;
 }
 
 export function textoPosicao(posicao: number): string {

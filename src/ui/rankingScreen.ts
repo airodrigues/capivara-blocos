@@ -1,4 +1,5 @@
 import './ranking.css';
+import { TACA_URL } from './assets';
 import { H, W } from './layout';
 import { TEXTOS_RANKING, linhasDoRanking, textoZera, type Aba, type RespostaTop } from './ranking';
 
@@ -13,10 +14,6 @@ export interface EstadoRanking {
   /** Uma partida que ficou fora do ranking (recusa, versao antiga): aparece uma vez. */
   aviso: string | null;
 }
-
-/** A taca provisoria (ate a arte T): um SVG simples, na cor do texto. */
-export const TACA_SVG =
-  '<svg viewBox="0 0 32 32" aria-hidden="true"><path fill="currentColor" d="M9 4h14v3h4.5v3.5c0 3.6-2.6 6.3-6 6.8-1 1.8-2.6 3-4.5 3.4V24h4.5v4h-13v-4H13v-3.3c-1.9-.4-3.5-1.6-4.5-3.4-3.4-.5-6-3.2-6-6.8V7H9V4zm0 6H5.5v.5c0 1.7 1.1 3.2 3.6 3.7C9 13.6 9 13 9 12.4V10zm14 0v2.4c0 .6 0 1.2-.1 1.8 2.5-.5 3.6-2 3.6-3.7V10H23z"/></svg>';
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
@@ -57,7 +54,10 @@ export class RankingScreen {
     const head = el('div', 'ranking-topo');
     const titulo = el('h2', 'ranking-titulo');
     const taca = el('span', 'ranking-taca');
-    taca.innerHTML = TACA_SVG;
+    const img = el('img', '');
+    img.src = TACA_URL;
+    img.alt = '';
+    taca.append(img);
     titulo.append(taca, document.createTextNode('Ranking'));
     this.closeButton.type = 'button';
     this.closeButton.setAttribute('aria-label', 'Fechar');

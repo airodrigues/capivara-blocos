@@ -174,14 +174,17 @@ describe('festejar: so com 1o + novo melhor + o painel de fim da mesma partida a
   const e = envio({ seed: 42 });
   test('falso com o painel fechado ou de outra semente (resposta que chega tarde, ou da fila)', () => {
     expect(festejar(resposta(1, true), e, null)).toBe(false);
-    expect(festejar(resposta(1, true), e, { seed: 43 })).toBe(false);
+    expect(festejar(resposta(1, true), e, { seed: 43, revivida: false })).toBe(false);
   });
   test('falso sem novo melhor, e na posicao 2', () => {
-    expect(festejar(resposta(1, false), e, { seed: 42 })).toBe(false);
-    expect(festejar(resposta(2, true), e, { seed: 42 })).toBe(false);
+    expect(festejar(resposta(1, false), e, { seed: 42, revivida: false })).toBe(false);
+    expect(festejar(resposta(2, true), e, { seed: 42, revivida: false })).toBe(false);
+  });
+  test('falso no painel da continuacao revivida da mesma partida (resposta atrasada do envio original)', () => {
+    expect(festejar(resposta(1, true), e, { seed: 42, revivida: true })).toBe(false);
   });
   test('verdadeiro so no caso certo', () => {
-    expect(festejar(resposta(1, true), e, { seed: 42 })).toBe(true);
+    expect(festejar(resposta(1, true), e, { seed: 42, revivida: false })).toBe(true);
   });
 });
 

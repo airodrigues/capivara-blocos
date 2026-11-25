@@ -106,6 +106,13 @@ async function start(): Promise<void> {
     );
   }
 
+  // conferencia da festa do 1o lugar, so no `npm run dev`: a tecla F toca a festa por cima do que estiver na tela
+  if (import.meta.env.DEV) {
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'f' || e.key === 'F') void view.conferirFesta();
+    });
+  }
+
   // acesso para testes automaticos e depuracao no console
   (window as unknown as { capivara: unknown }).capivara = { view, app, capySize: () => capySize, music, sfx, album, shop, ranking };
 }

@@ -1,9 +1,10 @@
 import { Container, Graphics, Rectangle, Sprite, Text, Texture, type FederatedPointerEvent } from 'pixi.js';
+import { createRng } from '../core/rng';
 import { Game, SIZE, TUTORIAL_MOVE, fullLines, occupancy, place, showerArea, tutorialSnapshot, type Area, type ClearedCell, type GameSnapshot, type Lines, type MoveResult, type Piece } from '../core';
 import type { Music } from '../audio/music';
 import type { Sfx } from '../audio/sfx';
 import { FRIEND_CENTERS, FRIEND_TITLES, REPEAT_ORANGES, collectFriend, friendByNumber, parseAlbum, type Friend } from './album';
-import { sceneImageUrl, type Textures } from './assets';
+import { FESTA_MEDIDAS, loadFestaTextures, sceneImageUrl, type Textures } from './assets';
 import { BANHO_REWARD, banhoSeed, finishBanho, isBand, longDay, parseBanho, parseBanhoGame, playedOn, serializeBanho, serializeBanhoGame, settleBanho, shortDay, streakOn, type BanhoState } from './banho';
 import { accessoryFor, parseBando, type Accessory } from './bando';
 import { bandText, banhoCard, type BanhoCard } from './cartao';
@@ -19,6 +20,7 @@ import {
 } from './layout';
 import { MISSION_GOALS, MISSION_REWARD, MISSION_TITLES, advanceMissions, dayKey, parseMissions, serializeMissions, type MissionDay } from './missoes';
 import { Medicao, dadosDoFimDePartida, partidaId } from './medicao';
+import { FestaView } from './festaView';
 import { Particles } from './particles';
 import { conferirNucleo, esperaAtualizar } from './nucleo';
 import { fetchRank, isPlayerId, newPlayerId, sendBanho, type PlacarOutcome } from './placar';
@@ -115,17 +117,6 @@ const SWITCH_ICONS: Record<string, string> = { 'Música': 'musica', Efeitos: 'ef
 
 /** Quanto o painel de fim do Classico cresce para cima com a linha do ranking e o "Ver ranking". */
 const RANKING_LINES = 80;
-
-/** A taca do botao do ranking, desenhada (provisoria, ate a arte T chegar). */
-function tacaProvisoria(): Graphics {
-  const g = new Graphics();
-  g.circle(-8, -5, 4).stroke({ width: 2.2, color: COLORS.orange });
-  g.circle(8, -5, 4).stroke({ width: 2.2, color: COLORS.orange });
-  g.moveTo(-8, -10).lineTo(8, -10).lineTo(7, -2).quadraticCurveTo(0, 6, -7, -2).closePath().fill(COLORS.orange);
-  g.rect(-1.5, 2, 3, 5).fill(COLORS.orange);
-  g.roundRect(-6, 7, 12, 3.5, 1.5).fill(COLORS.orange);
-  return g;
-}
 
 /** O verde da barra de missao cumprida. */
 const LEAF = 0x5e9e3a;
@@ -427,17 +418,24 @@ export class GameView {
   private rankingBusy = false;
   /**
    * A partida do painel de fim aberto (ou que vai abrir: a resposta pode chegar antes dele). Fecha quando outra
-   * partida comeca ou com o reviver. A festa so sai para ela (ver `festejar`).
+   * partida comeca ou com o reviver. A festa so sai para ela (ver `festejar`), e nunca no painel da continuacao
+   * revivida, que tem a mesma semente.
    */
-  private painelAberto: { seed: number } | null = null;
+  private painelAberto: { seed: number; revivida: boolean } | null = null;
   /** O que o painel de fim diz do ranking para a partida `seed`, e se os pontos dela contam (enviada ou na fila). */
   private rankingFim: { seed: number; texto: string; conta: boolean } | null = null;
   /** A linha do ranking no painel de fim aberto, trocada quando a resposta chega. */
   private rankingTexto: Text | null = null;
   /** O aviso "Esta partida sai do ranking" ja foi aceito nesta partida (so na memoria). */
   private avisoAjudaAceito = false;
-  /** A festa do 1o lugar da semana: entra na Fase 2, com a arte. Ate la, nada acontece. */
-  private festa: ((partida: string) => void) | null = null;
+  /** A festa do 1o lugar da semana (so com servidor): toca por cima do painel de fim (ver `tocarFesta`). */
+  private festa: ((partida: string) => void) | null = SERVER ? (partida) => this.tocarFesta(partida) : null;
+  /** A festa na tela, criada na primeira vez que toca (as poses so carregam quando ha partida para o ranking). */
+  private festaView: FestaView | null = null;
+  /** O `painelAberto` cujo painel de fim ja esta desenhado (ele abre ~900 ms depois do fim da partida). */
+  private painelNaTela: { seed: number; revivida: boolean } | null = null;
+  /** A festa que chegou antes do painel: toca quando ele abrir (ver `showGameOver`). */
+  private festaPendente: { painel: { seed: number; revivida: boolean }; partida: string } | null = null;
   private rankingButton = new Container();
   /** A aba aberta na tela do ranking e o numero do ultimo pedido (a resposta de um pedido velho e descartada). */
   private rankingAba: Aba = 'semana';
@@ -508,6 +506,7 @@ export class GameView {
     this.fxLayer.addChild(this.sparks);
     for (const layer of [this.board, this.trayLayer, this.fxLayer, this.dragLayer, this.hintLayer]) layer.eventMode = 'none';
     this.root.addChild(this.board, this.trayLayer, this.fxLayer, this.dragLayer, this.hintLayer, this.overlay);
+    // a festa so carrega as poses quando precisa; o atalho de conferencia (npm run dev) esta em main.ts
     stage.addChild(this.root);
 
     stage.eventMode = 'static';
@@ -756,12 +755,12 @@ export class GameView {
     banho.hitArea = new Rectangle(-BANHO_BUTTON.w / 2 - 2, -BANHO_BUTTON.h / 2 - 6, BANHO_BUTTON.w + 8, BANHO_BUTTON.h + 12);
     banho.on('pointertap', () => this.showBanho());
 
-    // o ranking: uma taca provisoria (ate a arte T), depois do Banho. Aparece junto com a loja, so com servidor
+    // o ranking: a taca T (arte do Gemini), depois do Banho. Aparece junto com a loja, so com servidor
     const ranking = this.rankingButton;
     ranking.position.set(RANKING_BUTTON.x + RANKING_BUTTON.w / 2, RANKING_BUTTON.y + RANKING_BUTTON.h / 2);
     const rankingBack = new Graphics();
     rankingBack.roundRect(-RANKING_BUTTON.w / 2, -RANKING_BUTTON.h / 2, RANKING_BUTTON.w, RANKING_BUTTON.h, 10).fill(COLORS.white);
-    ranking.addChild(rankingBack, tacaProvisoria());
+    ranking.addChild(rankingBack, this.icon('taca', HUD_ICON));
     ranking.eventMode = 'static';
     ranking.cursor = 'pointer';
     ranking.hitArea = new Rectangle(-RANKING_BUTTON.w / 2 - 2, -RANKING_BUTTON.h / 2 - 6, RANKING_BUTTON.w + 8, RANKING_BUTTON.h + 12);
@@ -2545,6 +2544,7 @@ export class GameView {
     if (!result) return;
     this.marcarAjuda();
     this.painelAberto = null;
+    this.festaView?.pular();
     this.closeOverlay();
     this.wake();
     this.spend(pay.wallet, HELP_PRICES.reviver);
@@ -2677,6 +2677,9 @@ export class GameView {
     if (invite) this.overlay.addChild(...invite);
     this.overlay.alpha = 0;
     this.tweens.add(220, (p) => (this.overlay.alpha = p));
+    this.painelNaTela = this.painelAberto;
+    const pendente = this.festaPendente;
+    if (pendente && pendente.painel === this.painelAberto) this.festaComPainel(pendente.painel, pendente.partida);
   }
 
   /**
@@ -2909,10 +2912,14 @@ export class GameView {
    * com um que so sai por uma escolha (o fim da partida, por exemplo), devolve false.
    */
   get podeVoltar(): boolean {
-    return this.backClosable;
+    return this.backClosable || this.festaView?.emAndamento === true;
   }
 
   voltar(): boolean {
+    if (this.festaView?.emAndamento) {
+      this.festaView.pular();
+      return true;
+    }
     if (!this.backClosable) return false;
     this.sound('botao');
     this.closeOverlay();
@@ -2985,7 +2992,7 @@ export class GameView {
   /** A partida do Classico acabou: o painel dela vai abrir, e, se ela vale, entra na fila do ranking. */
   private entrarNoRanking(): void {
     if (!SERVER || this.inBanho) return;
-    this.painelAberto = { seed: this.game.seed };
+    this.painelAberto = { seed: this.game.seed, revivida: this.game.revived };
     const registro = lerRegistro(storageGet(REGISTRO_KEY));
     if (!registro || !valeParaRanking(registro, this.game)) return;
     const envio: EnvioRanking = {
@@ -2993,6 +3000,8 @@ export class GameView {
     };
     storageSet(FILA_KEY, JSON.stringify(enfileirar(lerFila(storageGet(FILA_KEY)), envio)));
     this.rankingFim = { seed: envio.seed, texto: 'Enviando ao ranking…', conta: true };
+    // as poses da festa vem antes da resposta: assim ela toca sem esperar o download
+    void loadFestaTextures().catch(() => undefined);
   }
 
   /**
@@ -3042,6 +3051,47 @@ export class GameView {
       if (festejar(r, envio, this.painelAberto)) this.festa?.(partida);
     }
     this.syncRanking();
+  }
+
+  /**
+   * Toca a festa do 1o lugar da semana sobre o painel de fim de `partida`. Se as poses nao carregarem (sem rede), nao
+   * ha festa: a posicao ja esta no painel. Se o painel fechar enquanto elas carregam, tambem nao.
+   */
+  private tocarFesta(partida: string): void {
+    const painel = this.painelAberto;
+    if (painel === null) return;
+    void loadFestaTextures().then(
+      () => {
+        if (this.painelAberto !== painel) return;
+        // a resposta pode chegar antes do painel abrir: a festa espera por ele
+        if (this.painelNaTela !== painel) this.festaPendente = { painel, partida };
+        else this.festaComPainel(painel, partida);
+      },
+      () => undefined,
+    );
+  }
+
+  /** A festa sobre o painel de fim que ja esta na tela. */
+  private festaComPainel(painel: { seed: number }, partida: string): void {
+    this.festaPendente = null;
+    void loadFestaTextures().then((tex) => {
+      this.medicao.registrar('festa', { partida });
+      this.festaAgora(tex, painel.seed);
+    });
+  }
+
+  /** A festa na tela, ja com as poses carregadas. */
+  private festaAgora(tex: Textures, seed: number): void {
+    if (!this.festaView) {
+      this.festaView = new FestaView({ A: tex.festa_a, B: tex.festa_b, C: tex.festa_c }, FESTA_MEDIDAS);
+      this.root.addChild(this.festaView);
+    }
+    this.festaView.tocar(createRng((seed ^ Date.now()) >>> 0), () => undefined);
+  }
+
+  /** So no `npm run dev`: toca a festa por cima do que estiver na tela, para conferir (atalho em main.ts). */
+  conferirFesta(): Promise<void> {
+    return loadFestaTextures().then((tex) => this.festaAgora(tex, this.game.seed));
   }
 
   /** Uma partida que ficou fora do ranking: evento e aviso (a vencida, so o evento, e so se ja tinha sido tentada). */
@@ -3165,6 +3215,7 @@ export class GameView {
   private startGame(game: Game, guided: boolean): void {
     this.closeOverlay();
     this.painelAberto = null;
+    this.festaView?.pular();
     this.avisoAjudaAceito = false;
     this.tutorial = guided ? 'drag' : null;
     this.handClock = 0;
@@ -3246,6 +3297,7 @@ export class GameView {
     this.time += ms;
     this.ripples.tick(ms);
     this.sparks.tick(ms);
+    this.festaView?.tick(ms);
     this.fadeScene(ms);
     this.sceneEffect(ms);
     this.tweens.tick(ms);

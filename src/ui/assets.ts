@@ -11,6 +11,8 @@ const friendUrls = import.meta.glob('../assets/amigos/*/*.png', { eager: true, q
 
 /** Os icones de vinil do ChatGPT (botoes, laranjinha dos precos), 128 px (ver ferramentas/exportar_icones.py). */
 const iconUrls = import.meta.glob('../assets/icones/*.png', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
+/** A taca T (arte do Gemini) para a tela do ranking, que e HTML. */
+export const TACA_URL = iconUrls['../assets/icones/icone_taca.png'];
 /** O logo do ChatGPT (tela de carregamento e painel de configuracoes). */
 export const LOGO_URL = Object.values(import.meta.glob('../assets/logo/logo.webp', { eager: true, query: '?url', import: 'default' }) as Record<string, string>)[0];
 
@@ -97,4 +99,18 @@ export function albumFigureUrls(size: number, tone: string): { water: string; li
     friend: (name) => friendUrls[`../assets/amigos/${size}/amigo_${name}.png`],
     accessory: (name) => accessoryUrls[`../assets/acessorios/${size}/acess_${name}.png`],
   };
+}
+
+/** As poses da festa do 1o lugar (A, B, C), na mesma tela e com o mesmo ponto de apoio (ver ferramentas/exportar_festa.py). */
+const festaUrls = import.meta.glob('../assets/festa/*.webp', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
+export { default as FESTA_MEDIDAS } from '../assets/festa/festa.json';
+let festaCache: Promise<Textures> | null = null;
+
+/** Carrega `festa_a`, `festa_b` e `festa_c` uma vez so (a festa e rara: nao pesa no carregamento do jogo). */
+export function loadFestaTextures(): Promise<Textures> {
+  if (!festaCache) {
+    festaCache = load(Object.entries(festaUrls));
+    festaCache.catch(() => (festaCache = null));
+  }
+  return festaCache;
 }

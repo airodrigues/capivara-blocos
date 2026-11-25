@@ -3,7 +3,7 @@ import { ease } from './tween';
 import { flightAt, type Flight } from './fxMath';
 
 /** Os desenhos das particulas. Cada tipo e desenhado uma vez so e todas as particulas do tipo usam o mesmo desenho. */
-export type ParticleKind = 'drop' | 'ring' | 'spark' | 'puff';
+export type ParticleKind = 'drop' | 'ring' | 'spark' | 'puff' | 'rastro' | 'faisca' | 'confete';
 
 const WATER_EDGE = 0x3d94b8;
 
@@ -26,6 +26,13 @@ function contexts(): Record<ParticleKind, GraphicsContext> {
     spark: new GraphicsContext().poly(star).fill(0xfff3b0).stroke({ width: 1.1, color: 0xe58a1f }),
     // vapor: bolinha branca macia
     puff: new GraphicsContext().circle(0, 0, 7).fill({ color: 0xffffff, alpha: 0.6 }),
+    // fogos da festa: brancos, ganham a cor do estouro pelo `tint`
+    // rastro: o foguete subindo, uma gota alongada com um halo fraco
+    rastro: new GraphicsContext().circle(0, 0, 5).fill({ color: 0xffffff, alpha: 0.25 }).ellipse(0, 0, 2.2, 3.6).fill(0xffffff),
+    // faisca: ponto com halo, somado ao fundo (blend aditivo) para brilhar
+    faisca: new GraphicsContext().circle(0, 0, 4.5).fill({ color: 0xffffff, alpha: 0.3 }).circle(0, 0, 2).fill(0xffffff),
+    // confete: retangulo pequeno, gira com `spin`
+    confete: new GraphicsContext().rect(-3.5, -1.8, 7, 3.6).fill(0xffffff),
   };
   return shapes;
 }
@@ -42,6 +49,8 @@ export interface ParticleOptions extends Flight {
   fadeFrom?: number;
   /** Giro em radianos por segundo. */
   spin?: number;
+  /** Cor que tinge o desenho (os desenhos dos fogos sao brancos). */
+  tint?: number;
 }
 
 interface Particle extends Required<ParticleOptions> {
@@ -56,7 +65,7 @@ interface Particle extends Required<ParticleOptions> {
  */
 export class Particles extends Container {
   private live: Particle[] = [];
-  private spare: Record<ParticleKind, Graphics[]> = { drop: [], ring: [], spark: [], puff: [] };
+  private spare: Record<ParticleKind, Graphics[]> = { drop: [], ring: [], spark: [], puff: [], rastro: [], faisca: [], confete: [] };
 
   constructor(readonly max = 300) {
     super();
@@ -69,9 +78,14 @@ export class Particles extends Container {
 
   spawn(kind: ParticleKind, o: ParticleOptions): boolean {
     if (this.live.length >= this.max) return false;
-    const g = this.spare[kind].pop() ?? this.addChild(new Graphics(contexts()[kind]));
-    const p: Particle = { kind, g, age: 0, delay: 0, scale: [1, 1], alpha: 1, fadeFrom: 0.6, spin: 0, ...o };
+    let g = this.spare[kind].pop();
+    if (!g) {
+      g = this.addChild(new Graphics(contexts()[kind]));
+      if (kind === 'faisca') g.blendMode = 'add';
+    }
+    const p: Particle = { kind, g, age: 0, delay: 0, scale: [1, 1], alpha: 1, fadeFrom: 0.6, spin: 0, tint: 0xffffff, ...o };
     g.rotation = 0;
+    g.tint = p.tint;
     this.live.push(p);
     this.place(p);
     return true;

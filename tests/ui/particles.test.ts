@@ -69,4 +69,32 @@ describe('particulas com reserva', () => {
     for (let i = 0; i < 6; i++) fx.spawn('ring', drop);
     expect(fx.children).toHaveLength(6);
   });
+
+  test('os tipos da festa (rastro, faisca, confete) voltam a reserva como os outros', () => {
+    const fx = new Particles(9);
+    for (let round = 0; round < 20; round++) {
+      for (const kind of ['rastro', 'faisca', 'confete'] as const) for (let i = 0; i < 3; i++) fx.spawn(kind, drop);
+      fx.tick(400);
+    }
+    expect(fx.count).toBe(0);
+    expect(fx.children).toHaveLength(9);
+  });
+
+  test('a faisca soma o brilho (blend aditivo); o confete e o rastro nao', () => {
+    const fx = new Particles(10);
+    fx.spawn('faisca', drop);
+    fx.spawn('confete', drop);
+    fx.spawn('rastro', drop);
+    expect(fx.children[0].blendMode).toBe('add');
+    expect(fx.children[1].blendMode).not.toBe('add');
+  });
+
+  test('a particula pode ter cor (os fogos tem 4)', () => {
+    const fx = new Particles(10);
+    fx.spawn('faisca', { ...drop, tint: 0xff6eaa });
+    expect(fx.children[0].tint).toBe(0xff6eaa);
+    fx.tick(400);
+    fx.spawn('faisca', drop);
+    expect(fx.children[0].tint).toBe(0xffffff);
+  });
 });

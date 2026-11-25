@@ -52,8 +52,8 @@
   line-height: 30px;
 }
 
-.ranking-taca { display: inline-flex; width: 28px; height: 28px; color: #f2a03d; }
-.ranking-taca svg { width: 100%; height: 100%; }
+.ranking-taca { display: inline-flex; width: 34px; height: 34px; }
+.ranking-taca img { width: 100%; height: 100%; }
 
 .ranking-x {
   width: 40px;
