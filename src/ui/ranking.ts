@@ -11,9 +11,12 @@ import type { Game, Move } from '../core/game';
  * Medicao de 24/11/2026 (`npm run cpu -- --conferidor enxuto`, a 1a chamada num processo novo do Node, pior de 7):
  * 299 jogadas em 2,3 ms, 626 em 3,3 ms, 998 em 3,7 ms. Pela calibracao com o Banho (2,1 ms locais contra ate 7 ms no
  * Worker, razao 3,4x), o limite local e 2,38 ms: o teto e 300. Nos robos, 83 de 2.000 partidas passam de 300 jogadas.
- * O dono escolheu 300 e medir no Worker de verdade na publicacao; se couber, o teto sobe.
+ * O dono escolheu 300 e medir no Worker de verdade na publicacao.
+ * No Worker publicado (25/11/2026, `wrangler tail`, partidas com a ultima jogada invalida), a CPU por pedido foi de
+ * 1 a 12 ms em 299 jogadas (10 a 12 ms com o Worker frio) e de 0 a 6 ms em 200. O dono baixou o teto para 200.
+ * Nos robos, 230 de 2.000 partidas passam de 200 jogadas. Com o Workers Paid (US$ 5/mes), o teto pode subir.
  */
-export const MAX_JOGADAS_RANKING = 300;
+export const MAX_JOGADAS_RANKING = 200;
 /** O maior corpo aceito em `POST /ranking/score`: cerca de 32 bytes por jogada, mais o resto. */
 export const MAX_CORPO_RANKING = 32 * MAX_JOGADAS_RANKING + 1024;
 
