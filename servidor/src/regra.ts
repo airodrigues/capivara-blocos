@@ -9,6 +9,7 @@
 import { isDay, parseResult } from '../../src/ui/banho';
 import { conferirBanho } from './conferir';
 import { parseEventBatch, type Eventos } from './eventos';
+import { getTop, postRanking, type RankingDeps } from './ranking';
 
 /** Teto de jogadas de um envio: bem acima de qualquer partida medida (p90 de 161 pecas), e segura a CPU. */
 export const MAX_MOVES = 2000;
@@ -68,7 +69,7 @@ const CORS = {
   'Access-Control-Max-Age': '86400',
 };
 
-function json(status: number, body: unknown): Response {
+export function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', ...CORS } });
 }
 
@@ -77,12 +78,12 @@ async function answer(placar: Placar, day: string, score: number): Promise<RankA
   return { day, score, band: band(lower, total), players: total };
 }
 
-/** Le o corpo ate `MAX_BODY` bytes; maior que isso, null. */
-async function readBody(request: Request): Promise<string | null> {
+/** Le o corpo ate `limit` bytes (`MAX_BODY`, se nao disser); maior que isso, null. */
+export async function readBody(request: Request, limit = MAX_BODY): Promise<string | null> {
   const declared = Number(request.headers.get('Content-Length') ?? '0');
-  if (declared > MAX_BODY) return null;
+  if (declared > limit) return null;
   const text = await request.text();
-  return new TextEncoder().encode(text).length > MAX_BODY ? null : text;
+  return new TextEncoder().encode(text).length > limit ? null : text;
 }
 
 /**
@@ -145,16 +146,18 @@ async function postEvents(request: Request, eventos: Eventos, now: Date): Promis
 }
 
 /**
- * Atende um pedido. Falha do placar ou dos eventos (o D1 estourou o limite do dia, por exemplo) da 503, que o jogo
- * trata como sem rede. Sem `eventos`, `/eventos` nao existe (404).
+ * Atende um pedido. Falha do placar, dos eventos ou do ranking (o D1 estourou o limite do dia, por exemplo) da 503,
+ * que o jogo trata como sem rede. Sem `eventos`, `/eventos` nao existe (404); sem `ranking`, `/ranking/*` tambem nao.
  */
-export async function handle(request: Request, placar: Placar, now: Date, eventos?: Eventos): Promise<Response> {
+export async function handle(request: Request, placar: Placar, now: Date, eventos?: Eventos, ranking?: RankingDeps): Promise<Response> {
   const url = new URL(request.url);
   try {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
     if (url.pathname === '/daily/score' && request.method === 'POST') return await postScore(request, placar, now);
     if (url.pathname === '/daily/rank' && request.method === 'GET') return await getRank(url, placar);
     if (url.pathname === '/eventos' && request.method === 'POST' && eventos) return await postEvents(request, eventos, now);
+    if (url.pathname === '/ranking/score' && request.method === 'POST' && ranking) return await postRanking(request, ranking, now);
+    if (url.pathname === '/ranking/top' && request.method === 'GET' && ranking) return await getTop(url, ranking, now);
     return json(404, { error: 'rota' });
   } catch {
     return json(503, { error: 'placar' });

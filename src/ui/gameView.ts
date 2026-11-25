@@ -14,7 +14,7 @@ import { burstPlan, cascadeDelay, clamp, lineWord, shakeAmp, shakeOffset, squash
 import { HAPTIC, buzz } from './haptics';
 import { ACCESSORY_PRICES, HELP_PRICES, buyAccessory, earnOranges, missingForHelp, ownedBando, parseOwned, parseWallet, payHelp, toggleOwned, type ShopActions, type ShopState } from './loja';
 import {
-  ALBUM_BUTTON, BANHO_BUTTON, BOARD_FRAME, CAPTION_POS, CELL, COLORS, DRAG_LIFT, GRID_X, GRID_Y, H, HELP_BUTTON, MISSION_BUTTON, ORANGE_CENTER, ORANGE_COUNTER, RECORD_POS, SCORE_POS, SETTINGS_BUTTON, SHOP_BUTTON, SHOWER_BUTTON, STEP,
+  ALBUM_BUTTON, BANHO_BUTTON, BOARD_FRAME, RANKING_BUTTON, CAPTION_POS, CELL, COLORS, DRAG_LIFT, GRID_X, GRID_Y, H, HELP_BUTTON, MISSION_BUTTON, ORANGE_CENTER, ORANGE_COUNTER, RECORD_POS, SCORE_POS, SETTINGS_BUTTON, SHOP_BUTTON, SHOWER_BUTTON, STEP,
   SWAP_BUTTON, TRAY, TRAY_CENTERS, TRAY_SCALE, W, cellX, cellY, type Pose,
 } from './layout';
 import { MISSION_GOALS, MISSION_REWARD, MISSION_TITLES, advanceMissions, dayKey, parseMissions, serializeMissions, type MissionDay } from './missoes';
@@ -22,6 +22,12 @@ import { Medicao, dadosDoFimDePartida, partidaId } from './medicao';
 import { Particles } from './particles';
 import { conferirNucleo, esperaAtualizar } from './nucleo';
 import { fetchRank, isPlayerId, newPlayerId, sendBanho, type PlacarOutcome } from './placar';
+import {
+  APELIDO_KEY, AVISO_KEY, FILA_KEY, REGISTRO_KEY, TEXTOS_RANKING, enfileirar, festejar, lerFila, lerRegistro, mensagemDaRecusa, proximoEnvio,
+  naFila, textoPosicao, textoReviver, valeParaRanking, type Aba, type EnvioRanking, type RegistroDaPartida,
+} from './ranking';
+import { buscarTop, enviarRanking, type RankingOutcome } from './rankingRede';
+import type { RankingScreen } from './rankingScreen';
 import { Tweens, ease } from './tween';
 
 const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
@@ -106,6 +112,20 @@ const HUD_ICON = 25;
 const PANEL_BUTTON_ICONS: Record<string, string> = { Fechar: 'fechar', Compartilhar: 'compartilhar', 'Fazer o Banho do Dia': 'banho', 'Continuar o Banho do Dia': 'banho' };
 /** Os icones das chaves do painel de configuracoes. */
 const SWITCH_ICONS: Record<string, string> = { 'Música': 'musica', Efeitos: 'efeitos' };
+
+/** Quanto o painel de fim do Classico cresce para cima com a linha do ranking e o "Ver ranking". */
+const RANKING_LINES = 80;
+
+/** A taca do botao do ranking, desenhada (provisoria, ate a arte T chegar). */
+function tacaProvisoria(): Graphics {
+  const g = new Graphics();
+  g.circle(-8, -5, 4).stroke({ width: 2.2, color: COLORS.orange });
+  g.circle(8, -5, 4).stroke({ width: 2.2, color: COLORS.orange });
+  g.moveTo(-8, -10).lineTo(8, -10).lineTo(7, -2).quadraticCurveTo(0, 6, -7, -2).closePath().fill(COLORS.orange);
+  g.rect(-1.5, 2, 3, 5).fill(COLORS.orange);
+  g.roundRect(-6, 7, 12, 3.5, 1.5).fill(COLORS.orange);
+  return g;
+}
 
 /** O verde da barra de missao cumprida. */
 const LEAF = 0x5e9e3a;
@@ -401,6 +421,27 @@ export class GameView {
   private backClosable = false;
   /** No app: o site ja tem outro nucleo, e o Banho pendente espera o app ser atualizado (ver ui/nucleo.ts). */
   private precisaAtualizar = false;
+
+  // ---------- o ranking do Classico (ver ranking.ts); sem `VITE_SERVIDOR`, nada disto aparece ----------
+  /** Uma conversa com o servidor do ranking em andamento: so uma por vez. */
+  private rankingBusy = false;
+  /**
+   * A partida do painel de fim aberto (ou que vai abrir: a resposta pode chegar antes dele). Fecha quando outra
+   * partida comeca ou com o reviver. A festa so sai para ela (ver `festejar`).
+   */
+  private painelAberto: { seed: number } | null = null;
+  /** O que o painel de fim diz do ranking para a partida `seed`, e se os pontos dela contam (enviada ou na fila). */
+  private rankingFim: { seed: number; texto: string; conta: boolean } | null = null;
+  /** A linha do ranking no painel de fim aberto, trocada quando a resposta chega. */
+  private rankingTexto: Text | null = null;
+  /** O aviso "Esta partida sai do ranking" ja foi aceito nesta partida (so na memoria). */
+  private avisoAjudaAceito = false;
+  /** A festa do 1o lugar da semana: entra na Fase 2, com a arte. Ate la, nada acontece. */
+  private festa: ((partida: string) => void) | null = null;
+  private rankingButton = new Container();
+  /** A aba aberta na tela do ranking e o numero do ultimo pedido (a resposta de um pedido velho e descartada). */
+  private rankingAba: Aba = 'semana';
+  private rankingPedido = 0;
   private banhoButton = new Container();
   private banhoBack = new Graphics();
   private banhoIcon = new Graphics();
@@ -426,6 +467,7 @@ export class GameView {
     private audio: GameAudio | null = null,
     private albumScreen: AlbumOpener | null = null,
     private shopScreen: ShopOpener | null = null,
+    private rankingScreen: RankingScreen | null = null,
   ) {
     this.record = Number(storageGet(RECORD_KEY) ?? 0) || 0;
     // a estreia: o aparelho nunca fez a jogada guiada (lido antes dela marcar o aparelho)
@@ -447,8 +489,13 @@ export class GameView {
     storageSet(SCENES_KEY, JSON.stringify(this.scenesOwned));
     storageSet(SCENE_KEY, this.scene);
     this.missions = parseMissions(storageGet(MISSIONS_KEY), dayKey(this.now()));
-    // um Banho terminado sem rede: o envio tenta de novo ao abrir o jogo
+    // um Banho terminado sem rede: o envio tenta de novo ao abrir o jogo; as partidas na fila do ranking tambem
     this.syncPlacar(false);
+    this.syncRanking();
+    if (rankingScreen) {
+      rankingScreen.onAba = (aba) => this.abrirRanking(aba);
+      rankingScreen.onTentarDeNovo = () => this.abrirRanking(this.rankingAba, false);
+    }
     this.shownScore = this.game.score;
     this.scared = occupancy(this.game.board) > SCARED_OCCUPANCY;
 
@@ -708,6 +755,18 @@ export class GameView {
     banho.cursor = 'pointer';
     banho.hitArea = new Rectangle(-BANHO_BUTTON.w / 2 - 2, -BANHO_BUTTON.h / 2 - 6, BANHO_BUTTON.w + 8, BANHO_BUTTON.h + 12);
     banho.on('pointertap', () => this.showBanho());
+
+    // o ranking: uma taca provisoria (ate a arte T), depois do Banho. Aparece junto com a loja, so com servidor
+    const ranking = this.rankingButton;
+    ranking.position.set(RANKING_BUTTON.x + RANKING_BUTTON.w / 2, RANKING_BUTTON.y + RANKING_BUTTON.h / 2);
+    const rankingBack = new Graphics();
+    rankingBack.roundRect(-RANKING_BUTTON.w / 2, -RANKING_BUTTON.h / 2, RANKING_BUTTON.w, RANKING_BUTTON.h, 10).fill(COLORS.white);
+    ranking.addChild(rankingBack, tacaProvisoria());
+    ranking.eventMode = 'static';
+    ranking.cursor = 'pointer';
+    ranking.hitArea = new Rectangle(-RANKING_BUTTON.w / 2 - 2, -RANKING_BUTTON.h / 2 - 6, RANKING_BUTTON.w + 8, RANKING_BUTTON.h + 12);
+    ranking.on('pointertap', () => this.tocarTaca());
+    ranking.visible = false;
     this.banhoNote.position.set(SWAP_BUTTON.x + (SHOWER_BUTTON.x + SHOWER_BUTTON.w - SWAP_BUTTON.x) / 2, SWAP_BUTTON.y + SWAP_BUTTON.h / 2);
     this.banhoNote.visible = false;
 
@@ -737,7 +796,7 @@ export class GameView {
     shower.hitArea = new Rectangle(-SHOWER_BUTTON.w / 2 - 4, -SHOWER_BUTTON.h / 2 - 4, SHOWER_BUTTON.w + 8, SHOWER_BUTTON.h + 8);
     shower.on('pointertap', () => this.tapShower());
 
-    this.root.addChild(this.scoreText, this.recordText, this.comboText, pill, pillOrange, this.orangeText, settings, settingsIcon, help, helpIcon, album, shop, missions, banho, this.banhoNote, swap, shower);
+    this.root.addChild(this.scoreText, this.recordText, this.comboText, pill, pillOrange, this.orangeText, settings, settingsIcon, help, helpIcon, album, shop, missions, banho, ranking, this.banhoNote, swap, shower);
   }
 
   private buildHints(): void {
@@ -1201,11 +1260,14 @@ export class GameView {
     if (result.over) {
       const partida = this.matchId;
       this.medicao.registrar('partida_fim', dadosDoFimDePartida(partida, this.game, this.medicao.segundosDaPartida(partida)));
+      // a partida que vale para o ranking entra na fila antes do `save`: fica guardada antes de o painel abrir
+      this.entrarNoRanking();
     }
     // o Banho que acabou fica guardado e paga ja nesta jogada: recarregar antes do painel nao perde nem repete nada
     if (result.over && this.inBanho) this.endBanho();
     this.save();
     this.refreshHud();
+    if (result.over) this.syncRanking();
     if (result.over) {
       // `later`: uma partida nova comecada nessa espera (pelas configuracoes) nao recebe o painel de fim da anterior
       this.later(900 + (missionsDone > 0 ? MISSION_GAME_OVER_DELAY_MS : 0), () => {
@@ -1743,6 +1805,8 @@ export class GameView {
   private refreshBanhoButton(): void {
     const button = this.banhoButton;
     button.visible = this.shopButton.visible && this.tutorial === null;
+    // a taca do ranking segue o botao do Banho (aparece com a loja, some na jogada guiada), e so existe com servidor
+    this.rankingButton.visible = SERVER !== null && button.visible;
     this.banhoNote.visible = this.inBanho;
     const on = this.inBanho;
     this.banhoBack.clear().roundRect(-BANHO_BUTTON.w / 2, -BANHO_BUTTON.h / 2, BANHO_BUTTON.w, BANHO_BUTTON.h, 10).fill(on ? COLORS.orange : COLORS.white);
@@ -1955,8 +2019,9 @@ export class GameView {
       storageSet(BANHO_KEY, serializeBanho(next));
       this.earn(BANHO_REWARD);
     }
-    // o placar vai para o servidor ja; sem rede, fica pendente e tenta de novo depois
+    // o placar vai para o servidor ja; sem rede, fica pendente e tenta de novo depois (e a fila do ranking tambem)
     this.syncPlacar(false);
+    this.syncRanking();
   }
 
   /** O painel de fim do Banho: pontos, melhor Banho, faixa, laranjinhas, dias seguidos e "Novo Banho amanhã". */
@@ -2260,6 +2325,16 @@ export class GameView {
       this.popup(`Faltam ${fmt(missing)}`, this.showerButton.x, SHOWER_BUTTON.y - 12, 16, COLORS.ink);
       return;
     }
+    if (this.precisaAvisoAjuda()) {
+      this.avisoAjuda('chuveirada', () => this.ligarMira());
+      return;
+    }
+    this.ligarMira();
+  }
+
+  /** Liga a mira da chuveirada: o toque seguinte no banho escolhe a area. */
+  private ligarMira(): void {
+    if (!this.helpsReady) return;
     this.aiming = true;
     this.sound('botao');
     this.setCaption(CAPTION_SHOWER);
@@ -2352,6 +2427,7 @@ export class GameView {
     const result = pay.paid ? this.game.shower(area.col + 1, area.row + 1) : null;
     this.cancelAim();
     if (!result) return;
+    this.marcarAjuda();
     this.spend(pay.wallet, HELP_PRICES.chuveirada);
     this.medicao.registrar('compra', { item: 'chuveirada', preco: HELP_PRICES.chuveirada });
     this.syncBoard();
@@ -2399,6 +2475,11 @@ export class GameView {
       this.popup(`Faltam ${fmt(missing)}`, this.swapButton.x, SWAP_BUTTON.y - 12, 16, COLORS.ink);
       return;
     }
+    // a primeira ajuda de uma partida que vale para o ranking: o aviso faz as vezes da confirmacao
+    if (this.precisaAvisoAjuda()) {
+      this.avisoAjuda('troca', () => this.trocarBandeja());
+      return;
+    }
     if (this.swapArmedUntil === 0) {
       this.swapArmedUntil = this.time + SWAP_CONFIRM_MS;
       this.sound('botao');
@@ -2406,12 +2487,18 @@ export class GameView {
       this.tweens.add(200, (p) => this.swapButton.scale.set(1 + 0.08 * Math.sin(Math.PI * p)));
       return;
     }
+    this.trocarBandeja();
+  }
+
+  /** A troca de bandeja confirmada: paga, troca as pecas e tira a partida do ranking. */
+  private trocarBandeja(): void {
     this.swapArmedUntil = 0;
     const pay = payHelp(this.wallet, 'troca');
     if (!pay.paid || !this.game.swapTray()) {
       this.refreshSwap();
       return;
     }
+    this.marcarAjuda();
     this.spend(pay.wallet, HELP_PRICES.troca);
     this.medicao.registrar('compra', { item: 'troca', preco: HELP_PRICES.troca });
     // as pecas antigas afundam na agua da bandeja e as novas sobem no lugar
@@ -2441,8 +2528,23 @@ export class GameView {
       this.tweens.add(380, (p) => (button.x = x0 + 5 * Math.sin(p * Math.PI * 6) * (1 - p)), { alive: () => !button.destroyed });
       return;
     }
+    // os pontos ja contam no ranking (a partida foi enviada ou esta na fila): o reviver pergunta antes
+    if (this.rankingFim?.seed === this.game.seed && this.rankingFim.conta && !this.game.revived) {
+      this.sound('botao');
+      this.confirmacao(textoReviver(this.game.score), 'Reviver', false, () => this.reviverAgora(), () => this.showGameOver());
+      return;
+    }
+    this.reviverAgora();
+  }
+
+  /** O reviver de fato: paga, limpa as mais cheias e continua; a continuacao nao vale para o ranking. */
+  private reviverAgora(): void {
+    const pay = payHelp(this.wallet, 'reviver');
+    if (!pay.paid) return;
     const result = this.game.revive();
     if (!result) return;
+    this.marcarAjuda();
+    this.painelAberto = null;
     this.closeOverlay();
     this.wake();
     this.spend(pay.wallet, HELP_PRICES.reviver);
@@ -2535,23 +2637,27 @@ export class GameView {
     // o convite para o Banho do Dia, embaixo do "Jogar de novo", enquanto o de hoje nao foi jogado ate o fim
     const invite = this.banhoInvite();
     const down = invite ? 58 : 0;
+    // a linha do ranking e o "Ver ranking" tambem fazem o painel crescer para cima
+    const ranking = this.linhaRanking();
+    const rk = ranking !== null ? RANKING_LINES : 0;
+    const top = up + rk;
     const dim = new Graphics();
     dim.rect(0, 0, W, H).fill({ color: 0x1d2a30, alpha: 0.6 });
     dim.eventMode = 'static';
     const panel = new Graphics();
-    panel.roundRect(45, 278 - up, 300, 262 + up + down, 24).fill(COLORS.white);
+    panel.roundRect(45, 278 - top, 300, 262 + top + down, 24).fill(COLORS.white);
     panel.eventMode = 'none';
     const title = label('Fim do banho', 24, COLORS.ink, '700');
-    title.position.set(195, 320 - up);
+    title.position.set(195, 320 - top);
     const score = label(fmt(this.game.score), 44, COLORS.ink, '700');
-    score.position.set(195, 373 - up);
+    score.position.set(195, 373 - top);
     const best = label(this.isRecord() ? 'Novo recorde!' : `Recorde ${fmt(this.record)}`, 15, COLORS.inkSoft);
-    best.position.set(195, 411 - up);
+    best.position.set(195, 411 - top);
     // as laranjinhas desta partida, que ja estao na carteira
     const earned = label(`+${fmt(this.game.oranges)} nesta partida`, 15, COLORS.ink, '700');
-    earned.position.set(195 + 11, 439 - up);
+    earned.position.set(195 + 11, 439 - top);
     const earnedIcon = this.icon('laranjinha', 17);
-    earnedIcon.position.set(earned.x - earned.width / 2 - 13, 439 - up);
+    earnedIcon.position.set(earned.x - earned.width / 2 - 13, 439 - top);
     // com o reviver ao alcance da carteira ele e o botao cheio, e "Jogar de novo" fica so com o contorno
     const primaryRevive = offer && missing === 0;
     const button = new Graphics();
@@ -2566,6 +2672,7 @@ export class GameView {
     const buttonText = label('Jogar de novo', 18, primaryRevive ? COLORS.ink : COLORS.white, '700');
     buttonText.position.set(195, 492);
     this.overlay.addChild(dim, panel, title, score, best, earned, earnedIcon, button, buttonText);
+    if (ranking !== null) this.overlay.addChild(...this.blocoRanking(ranking, 470 - top));
     if (offer) this.overlay.addChild(this.reviveButton(missing), this.reviveNote());
     if (invite) this.overlay.addChild(...invite);
     this.overlay.alpha = 0;
@@ -2812,8 +2919,222 @@ export class GameView {
     return true;
   }
 
+  // ---------- ranking do Classico ----------
+
+  /** A partida na tela vale para o ranking e o aviso da primeira ajuda ainda nao foi aceito nela. */
+  private precisaAvisoAjuda(): boolean {
+    if (!SERVER || this.avisoAjudaAceito || this.inBanho || this.game.over) return false;
+    const registro = lerRegistro(storageGet(REGISTRO_KEY));
+    return registro !== null && registro.seed === this.game.seed && registro.vale;
+  }
+
+  /** "Esta partida sai do ranking. Usar a ajuda?": "Usar" segue para a ajuda; "Cancelar" volta a partida. */
+  private avisoAjuda(item: 'troca' | 'chuveirada', usar: () => void): void {
+    if (this.overlay.children.length > 0) return;
+    this.sound('botao');
+    this.confirmacao(TEXTOS_RANKING.aviso, TEXTOS_RANKING.usar, true, () => {
+      this.closeOverlay();
+      this.avisoAjudaAceito = true;
+      this.medicao.registrar('ajuda_aviso', { item, aceito: true });
+      usar();
+    }, () => {
+      this.closeOverlay();
+      this.medicao.registrar('ajuda_aviso', { item, aceito: false });
+    });
+  }
+
+  /** Um painel de pergunta: o texto, o botao cheio do "sim" e o "Cancelar". `voltaFecha`: o voltar do Android fecha. */
+  private confirmacao(texto: string, sim: string, voltaFecha: boolean, aoSim: () => void, aoNao: () => void): void {
+    this.closeOverlay();
+    const y = 280;
+    const dim = new Graphics();
+    dim.rect(0, 0, W, H).fill({ color: 0x1d2a30, alpha: 0.6 });
+    dim.eventMode = 'static';
+    const panel = new Graphics();
+    panel.roundRect(45, y, 300, 270, 24).fill(COLORS.white);
+    panel.eventMode = 'none';
+    const pergunta = paragraph(texto, 17, COLORS.ink, 256, '700');
+    pergunta.position.set(195, y + 75);
+    this.overlay.addChild(dim, panel, pergunta, ...this.panelButton(y + 150, sim, true, aoSim), ...this.panelButton(y + 206, TEXTOS_RANKING.cancelar, false, aoNao));
+    this.backClosable = voltaFecha;
+    this.overlay.alpha = 0;
+    this.tweens.add(200, (p) => (this.overlay.alpha = p));
+  }
+
+  /** Uma ajuda foi aplicada: a partida na tela deixa de valer para o ranking (e isso fica guardado). */
+  private marcarAjuda(): void {
+    const registro = lerRegistro(storageGet(REGISTRO_KEY));
+    if (!registro || registro.seed !== this.game.seed || !registro.vale) return;
+    storageSet(REGISTRO_KEY, JSON.stringify({ ...registro, vale: false }));
+  }
+
+  /**
+   * Uma partida do Classico comecou agora: ela vale para o ranking, com a impressao do nucleo de agora. A estreia e o
+   * "Como jogar" apagam o registro: nao dao linha de ranking nem aviso. A partida retomada nao passa por aqui.
+   */
+  private registrarPartidaNova(): void {
+    if (!SERVER || this.game.mode !== 'classico') return;
+    if (this.tutorial !== null) {
+      storageSet(REGISTRO_KEY, null);
+      return;
+    }
+    const registro: RegistroDaPartida = { seed: this.game.seed, nucleo: import.meta.env.VITE_NUCLEO as string, vale: true };
+    storageSet(REGISTRO_KEY, JSON.stringify(registro));
+  }
+
+  /** A partida do Classico acabou: o painel dela vai abrir, e, se ela vale, entra na fila do ranking. */
+  private entrarNoRanking(): void {
+    if (!SERVER || this.inBanho) return;
+    this.painelAberto = { seed: this.game.seed };
+    const registro = lerRegistro(storageGet(REGISTRO_KEY));
+    if (!registro || !valeParaRanking(registro, this.game)) return;
+    const envio: EnvioRanking = {
+      seed: this.game.seed, moves: this.game.moves.map((m) => ({ ...m })), pontos: this.game.score, nucleo: registro.nucleo, fim: Date.now(), tentativas: 0,
+    };
+    storageSet(FILA_KEY, JSON.stringify(enfileirar(lerFila(storageGet(FILA_KEY)), envio)));
+    this.rankingFim = { seed: envio.seed, texto: 'Enviando ao ranking…', conta: true };
+  }
+
+  /**
+   * Manda a fila do ranking, uma partida por vez, da mais antiga para a mais nova. As que vencem, mudaram de nucleo
+   * ou passam do teto saem antes, com aviso e evento (a vencida so com evento, e so se ja foi tentada). No app, a
+   * fila espera enquanto o site tiver outro nucleo. Sem rede, para e tenta de novo depois.
+   */
+  private syncRanking(): void {
+    if (!SERVER || this.rankingBusy) return;
+    const nucleo = import.meta.env.VITE_NUCLEO as string;
+    const { envio, fila, descartes } = proximoEnvio(lerFila(storageGet(FILA_KEY)), Date.now(), nucleo);
+    if (descartes.length > 0) storageSet(FILA_KEY, JSON.stringify(fila));
+    for (const d of descartes) this.descartarRanking(d.envio, d.motivo);
+    if (!envio) return;
+    this.rankingBusy = true;
+    const server = SERVER;
+    const fetcher = (url: string, init?: RequestInit) => window.fetch(url, init);
+    const allowed = import.meta.env.MODE === 'app' ? conferirNucleo(server, nucleo, fetcher) : Promise.resolve(true);
+    void allowed.then((ok) => {
+      if (!ok) {
+        this.rankingBusy = false;
+        this.avisarQuemEspera(TEXTOS_RANKING.atualize);
+        return;
+      }
+      void enviarRanking(server, this.playerId(), envio, fetcher).then((outcome) => this.respostaRanking(envio, outcome));
+    });
+  }
+
+  /** A resposta de um envio do ranking: a posicao, a recusa ou "sem rede". Depois, a proxima da fila. */
+  private respostaRanking(envio: EnvioRanking, outcome: RankingOutcome): void {
+    this.rankingBusy = false;
+    if (outcome.kind === 'offline') {
+      const fila = lerFila(storageGet(FILA_KEY)).map((e) => (e.seed === envio.seed ? { ...e, tentativas: e.tentativas + 1 } : e));
+      storageSet(FILA_KEY, JSON.stringify(fila));
+      this.avisarQuemEspera(TEXTOS_RANKING.semRede);
+      return;
+    }
+    storageSet(FILA_KEY, JSON.stringify(lerFila(storageGet(FILA_KEY)).filter((e) => e.seed !== envio.seed)));
+    if (outcome.kind === 'refused') {
+      this.descartarRanking(envio, outcome.error);
+    } else {
+      const r = outcome.resposta;
+      const partida = partidaId('classico', envio.seed, null);
+      storageSet(APELIDO_KEY, r.apelido);
+      this.medicao.registrar('ranking_posicao', { partida, pontos: r.pontos, semana: r.semana.posicao, ano: r.ano.posicao });
+      this.mostrarLinhaRanking(envio.seed, textoPosicao(r.semana.posicao), true);
+      if (festejar(r, envio, this.painelAberto)) this.festa?.(partida);
+    }
+    this.syncRanking();
+  }
+
+  /** Uma partida que ficou fora do ranking: evento e aviso (a vencida, so o evento, e so se ja tinha sido tentada). */
+  private descartarRanking(envio: EnvioRanking, motivo: string): void {
+    const partida = partidaId('classico', envio.seed, null);
+    if (motivo === 'vencida') {
+      if (envio.tentativas > 0) this.medicao.registrar('ranking_recusa', { partida, motivo });
+      return;
+    }
+    this.medicao.registrar('ranking_recusa', { partida, motivo });
+    const texto = mensagemDaRecusa(motivo);
+    storageSet(AVISO_KEY, texto);
+    this.mostrarLinhaRanking(envio.seed, texto, motivo === 'repetida');
+  }
+
+  /**
+   * A fila parou (sem rede, ou o app precisa ser atualizado): a partida do painel, se ainda espera na fila, diz isso,
+   * mesmo quando a tentativa foi de outra partida, mais antiga.
+   */
+  private avisarQuemEspera(texto: string): void {
+    const fim = this.rankingFim;
+    if (fim && naFila(lerFila(storageGet(FILA_KEY)), fim.seed)) this.mostrarLinhaRanking(fim.seed, texto, true);
+  }
+
+  /** O que o painel de fim diz do ranking da partida `seed` (so a que acabou por ultimo tem linha no painel). */
+  private mostrarLinhaRanking(seed: number, texto: string, conta: boolean): void {
+    if (this.rankingFim?.seed !== seed) return;
+    this.rankingFim = { seed, texto, conta };
+    if (this.rankingTexto && this.painelAberto?.seed === seed && !this.game.revived) this.rankingTexto.text = texto;
+  }
+
+  /**
+   * A linha do ranking no painel de fim do Classico: a posicao (ou o envio, a recusa, o sem rede), ou "Partida com
+   * ajuda" quando uma ajuda foi usada (a continuacao do reviver tambem). Null sem servidor e na estreia ou no "Como
+   * jogar", que nao tem registro.
+   */
+  private linhaRanking(): string | null {
+    if (!SERVER || this.inBanho || this.game.mode !== 'classico') return null;
+    if (this.game.revived) return TEXTOS_RANKING.comAjuda;
+    if (this.rankingFim?.seed === this.game.seed) return this.rankingFim.texto;
+    const registro = lerRegistro(storageGet(REGISTRO_KEY));
+    return registro?.seed === this.game.seed && !registro.vale ? TEXTOS_RANKING.comAjuda : null;
+  }
+
+  /** A linha do ranking e o botao "Ver ranking" do painel de fim, a partir de `y` (o centro da linha). */
+  private blocoRanking(texto: string, y: number): (Graphics | Text)[] {
+    const linha = paragraph(texto, 14, COLORS.ink, 264, '700');
+    linha.position.set(195, y);
+    this.rankingTexto = linha;
+    const ver = new Graphics();
+    ver.roundRect(115, y + 22, 160, 36, 18).fill(COLORS.white).stroke({ width: 2, color: COLORS.inkSoft });
+    ver.eventMode = 'static';
+    ver.cursor = 'pointer';
+    ver.on('pointertap', () => {
+      this.sound('botao');
+      this.abrirRanking('semana');
+    });
+    const verTexto = label(TEXTOS_RANKING.verRanking, 15, COLORS.ink, '700');
+    verTexto.position.set(195, y + 40);
+    return [linha, ver, verTexto];
+  }
+
+  /** Toque na taca do topo: abre o ranking na aba Semana. */
+  private tocarTaca(): void {
+    if (this.overlay.children.length > 0 || this.drag) return;
+    this.sound('botao');
+    this.abrirRanking('semana');
+  }
+
+  /**
+   * Abre (ou atualiza) a tela do ranking na aba: mostra "carregando" e busca o top. O aviso guardado aparece uma vez.
+   * Cada aba aberta registra `ranking_aberto`; o "Tentar de novo" nao (`registrar` falso).
+   */
+  private abrirRanking(aba: Aba, registrar = true): void {
+    const screen = this.rankingScreen;
+    if (!SERVER || !screen) return;
+    this.rankingAba = aba;
+    const pedido = ++this.rankingPedido;
+    const aviso = storageGet(AVISO_KEY);
+    if (aviso !== null) storageSet(AVISO_KEY, null);
+    const estado = { aba, carregando: true, semConexao: false, top: null, apelido: storageGet(APELIDO_KEY), aviso };
+    screen.mostrar(estado);
+    if (registrar) this.medicao.registrar('ranking_aberto', { aba });
+    void buscarTop(SERVER, aba, this.playerId(), (url, init) => window.fetch(url, init)).then((r) => {
+      if (pedido !== this.rankingPedido || !screen.isOpen) return;
+      if (r.kind === 'ok' && r.top.apelido !== null) storageSet(APELIDO_KEY, r.top.apelido);
+      screen.mostrar({ ...estado, carregando: false, semConexao: r.kind === 'offline', top: r.kind === 'ok' ? r.top : null });
+    });
+  }
+
   private closeOverlay(): void {
     this.bandPanel = null;
+    this.rankingTexto = null;
     this.backClosable = false;
     this.overlay.removeChildren().forEach((c) => c.destroy({ children: true }));
   }
@@ -2830,6 +3151,7 @@ export class GameView {
   /** Uma partida nova comecou (nao uma guardada que continua). */
   private logMatchStart(): void {
     this.medicao.registrar('partida_inicio', { partida: this.matchId, modo: this.game.mode });
+    this.registrarPartidaNova();
   }
 
   newGame(guided = false): void {
@@ -2842,6 +3164,8 @@ export class GameView {
   /** Poe `game` na tela no lugar da partida atual (nova ou retomada), parando os efeitos da anterior. */
   private startGame(game: Game, guided: boolean): void {
     this.closeOverlay();
+    this.painelAberto = null;
+    this.avisoAjudaAceito = false;
     this.tutorial = guided ? 'drag' : null;
     this.handClock = 0;
     this.targetHint.clear();

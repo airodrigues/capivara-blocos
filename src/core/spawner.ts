@@ -16,7 +16,7 @@ export interface Piece {
 
 export const TONES = 4;
 /** O plano dizia 1 em 8; o robo de economia mostrou renda demais e o dono aprovou 1 em 10 (2026-11-24). */
-const ORANGE_CHANCE = 1 / 10;
+export const ORANGE_CHANCE = 1 / 10;
 /** O bando tem ate 3 visuais (acessorios); cada capivara sorteada usa o de uma das vagas. */
 export const VISUAL_SLOTS = 3;
 /** Parte das capivaras sem laranja que nasce com um visual do bando. */

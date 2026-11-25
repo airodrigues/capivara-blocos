@@ -23,6 +23,12 @@ export const EVENT_NAMES = [
   'compartilhar',
   'amigo',
   'compra',
+  // o ranking do Classico (src/ui/ranking.ts)
+  'ranking_aberto',
+  'ranking_posicao',
+  'ranking_recusa',
+  'festa',
+  'ajuda_aviso',
 ] as const;
 
 export type EventName = (typeof EVENT_NAMES)[number];

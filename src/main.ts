@@ -7,6 +7,7 @@ import { capySizeFor, loadCapyTextures, loadTextures } from './ui/assets';
 import { CapyTile } from './ui/capyTile';
 import { GameView } from './ui/gameView';
 import { ShopScreen } from './ui/lojaScreen';
+import { RankingScreen } from './ui/rankingScreen';
 import { CELL, COLORS, H, W } from './ui/layout';
 import { ligarVersao } from './ui/versao';
 import { escolherVoltar, noApp } from './ui/plataforma';
@@ -39,7 +40,9 @@ async function start(): Promise<void> {
   const album = new AlbumScreen(document.body, () => sfx.play('botao'));
   // a loja ("Meu bando") tambem e HTML por cima do jogo
   const shop = new ShopScreen(document.body, () => sfx.play('botao'));
-  const view = new GameView(textures, app.stage, { music, sfx }, album, shop);
+  // o ranking do Classico tambem; sem servidor ele nunca abre
+  const ranking = new RankingScreen(document.body, () => sfx.play('botao'));
+  const view = new GameView(textures, app.stage, { music, sfx }, album, shop, ranking);
   // o logo da abertura (no index.html, para aparecer antes do codigo chegar) sai quando a partida aparece
   const splash = document.getElementById('abertura');
   if (splash) {
@@ -53,6 +56,7 @@ async function start(): Promise<void> {
     view.root.scale.set(scale);
     album.setScale(scale);
     shop.setScale(scale);
+    ranking.setScale(scale);
     app.stage.hitArea = app.screen;
     CapyTile.pixelsPerPoint = scale * app.renderer.resolution;
 
@@ -92,9 +96,10 @@ async function start(): Promise<void> {
   if (noApp()) {
     void import('@capacitor/app').then(({ App }) =>
       App.addListener('backButton', () => {
-        const acao = escolherVoltar({ album: album.isOpen, loja: shop.isOpen, painel: view.podeVoltar });
+        const acao = escolherVoltar({ album: album.isOpen, loja: shop.isOpen, ranking: ranking.isOpen, painel: view.podeVoltar });
         if (acao === 'album') album.close();
         else if (acao === 'loja') shop.close();
+        else if (acao === 'ranking') ranking.fechar();
         else if (acao === 'painel') view.voltar();
         else void App.minimizeApp();
       }),
@@ -102,7 +107,7 @@ async function start(): Promise<void> {
   }
 
   // acesso para testes automaticos e depuracao no console
-  (window as unknown as { capivara: unknown }).capivara = { view, app, capySize: () => capySize, music, sfx, album, shop };
+  (window as unknown as { capivara: unknown }).capivara = { view, app, capySize: () => capySize, music, sfx, album, shop, ranking };
 }
 
 void start();

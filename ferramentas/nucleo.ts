@@ -1,7 +1,8 @@
 /// <reference types="node" />
 /**
- * A impressao do nucleo: um resumo dos arquivos de que o conferidor do Banho no servidor depende
- * (servidor/src/conferir.ts e tudo o que ele importa, direta ou indiretamente). O build a embute no jogo
+ * A impressao do nucleo: um resumo dos arquivos de que os conferidores do servidor dependem (o do Banho,
+ * servidor/src/conferir.ts, e o do Classico no ranking, servidor/src/conferirClassico.ts, com tudo o que eles
+ * importam, direta ou indiretamente). O build a embute no jogo
  * (`import.meta.env.VITE_NUCLEO`) e no `versao.json` do site. O app instalado compara a sua com a do site antes de
  * mandar um Banho: se forem diferentes, o servidor ja refaz as partidas com outras regras e recusaria o Banho
  * (ver src/ui/nucleo.ts). A lista sai do proprio grafo de imports, entao ninguem precisa lembrar de atualiza-la.
@@ -11,8 +12,8 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 
-/** A entrada do conferidor, relativa a raiz do projeto. */
-export const CONFERIDOR = 'servidor/src/conferir.ts';
+/** As entradas dos conferidores, relativas a raiz do projeto. */
+export const CONFERIDORES = ['servidor/src/conferir.ts', 'servidor/src/conferirClassico.ts'];
 
 /** Os imports relativos de um codigo TypeScript: `from './x'`, `import './x'` e `export ... from './x'`. */
 function importsRelativos(codigo: string): string[] {
@@ -44,10 +45,10 @@ export function fechoDeImports(raiz: string, entrada: string): string[] {
   return [...vistos].sort();
 }
 
-/** O resumo (12 hexadecimais do SHA-256) de `entrada` e do que ela importa: caminho e conteudo, com CRLF virando LF. */
-export function impressaoDe(raiz: string, entrada: string): string {
+/** O resumo (12 hexadecimais do SHA-256) dos arquivos, na ordem dada: caminho e conteudo, com CRLF virando LF. */
+function resumo(raiz: string, arquivos: string[]): string {
   const hash = createHash('sha256');
-  for (const arquivo of fechoDeImports(raiz, entrada)) {
+  for (const arquivo of arquivos) {
     hash.update(`${arquivo}\n`);
     hash.update(readFileSync(join(raiz, arquivo), 'utf8').replace(/\r\n/g, '\n'));
     hash.update('\n\0\n');
@@ -55,13 +56,18 @@ export function impressaoDe(raiz: string, entrada: string): string {
   return hash.digest('hex').slice(0, 12);
 }
 
-/** Os arquivos que o conferidor do servidor usa. */
+/** A impressao de `entrada` e do que ela importa. */
+export function impressaoDe(raiz: string, entrada: string): string {
+  return resumo(raiz, fechoDeImports(raiz, entrada));
+}
+
+/** Os arquivos que os conferidores do servidor usam: a uniao dos fechos, em ordem alfabetica. */
 export function arquivosDoNucleo(raiz: string): string[] {
-  return fechoDeImports(raiz, CONFERIDOR);
+  return [...new Set(CONFERIDORES.flatMap((c) => fechoDeImports(raiz, c)))].sort();
 }
 
 /** A impressao do nucleo do projeto em `raiz`. */
 export function impressaoDoNucleo(raiz: string): string {
-  return impressaoDe(raiz, CONFERIDOR);
+  return resumo(raiz, arquivosDoNucleo(raiz));
 }
 

@@ -1,0 +1,193 @@
+/* Tela do ranking do Classico: HTML e CSS por cima do jogo, no molde de loja.css.
+   As medidas sao em pontos da tela-base de 390x844; a escala da janela entra por `transform` em .ranking-tela
+   (ver rankingScreen.ts). As cores sao as de layout.ts. */
+.ranking {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  overflow: hidden;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: #4a2f1b;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: none;
+}
+.ranking[hidden] { display: none; }
+
+.ranking-tela {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 390px;
+  height: 844px;
+  transform: translate(-50%, -50%);
+  transform-origin: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(29, 42, 48, 0.6);
+}
+
+.ranking-painel {
+  box-sizing: border-box;
+  width: 342px;
+  padding: 18px 21px 18px;
+  border-radius: 24px;
+  background: #fff;
+}
+
+.ranking-topo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.ranking-titulo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 30px;
+}
+
+.ranking-taca { display: inline-flex; width: 28px; height: 28px; color: #f2a03d; }
+.ranking-taca svg { width: 100%; height: 100%; }
+
+.ranking-x {
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 20px;
+  background: #f4e7d3;
+  color: #4a2f1b;
+  font: inherit;
+  font-size: 18px;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.ranking-x:focus-visible { outline: 3px solid #4a2f1b; outline-offset: 2px; }
+
+/* as abas, como as da loja */
+.ranking-abas {
+  display: flex;
+  gap: 4px;
+  margin-top: 12px;
+  padding: 4px;
+  border-radius: 20px;
+  background: #f4e7d3;
+}
+.ranking-aba {
+  flex: 1;
+  height: 34px;
+  border: 0;
+  border-radius: 16px;
+  background: none;
+  color: #8c6a4c;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.ranking-aba-aberta { background: #fff; color: #4a2f1b; box-shadow: 0 1px 3px rgba(74, 47, 27, 0.18); }
+.ranking-aba:focus-visible { outline: 3px solid #4a2f1b; outline-offset: 1px; }
+
+.ranking-zera {
+  min-height: 20px;
+  margin: 10px 0 6px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+  color: #8c6a4c;
+  text-align: center;
+}
+
+.ranking-aviso {
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: #fde7c8;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+}
+.ranking-aviso[hidden] { display: none; }
+
+/* a altura da lista fica a de 11 linhas (o top 10 e a linha a mais): trocar de aba nao faz o painel pular */
+.ranking-corpo {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  min-height: 418px;
+}
+
+.ranking-lista { margin: 0; padding: 0; list-style: none; }
+
+.ranking-linha {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 12px;
+  font-size: 16px;
+  font-weight: 600;
+}
+.ranking-pos { flex: none; width: 34px; text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ranking-nome { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ranking-pontos { flex: none; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+.ranking-voce { background: #fde7c8; }
+.ranking-voce-rotulo { font-weight: 700; }
+/* o jogador fora do top: embaixo, depois de um risco */
+.ranking-extra { margin-top: 8px; position: relative; }
+.ranking-extra::before {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  top: -5px;
+  border-top: 2px solid #f4e7d3;
+}
+
+.ranking-nota {
+  margin: 18px 8px 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 21px;
+  color: #8c6a4c;
+  text-align: center;
+}
+
+.ranking-tentar {
+  display: block;
+  width: 200px;
+  height: 44px;
+  margin: 14px auto 0;
+  border: 2px solid #8c6a4c;
+  border-radius: 22px;
+  background: #fff;
+  color: #4a2f1b;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.ranking-tentar:focus-visible { outline: 3px solid #4a2f1b; outline-offset: 2px; }
+
+.ranking-rodape {
+  margin: 10px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  color: #8c6a4c;
+  text-align: center;
+}

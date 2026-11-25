@@ -31,6 +31,8 @@ export const SHOP_BUTTON = { x: 132, y: 56, w: 32, h: 32 };
 export const MISSION_BUTTON = { x: 172, y: 56, w: 32, h: 32 };
 /** Botao do Banho do Dia; aparece junto com a loja, depois da primeira partida. */
 export const BANHO_BUTTON = { x: 212, y: 56, w: 32, h: 32 };
+/** Botao do ranking do Classico (a taca); aparece junto com a loja, e so com servidor (`VITE_SERVIDOR`). */
+export const RANKING_BUTTON = { x: 252, y: 56, w: 32, h: 32 };
 /**
  * Botoes das ajudas: duas pilulas lado a lado na faixa embaixo da bandeja, alinhadas com ela; so aparecem depois da
  * primeira partida. A esquerda a "troca de bandeja", a direita a "chuveirada".

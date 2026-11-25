@@ -50,6 +50,12 @@ describe('POST /eventos', () => {
     expect(store.rows.get(`${PLAYER}|evento-0001`)!.data).toBe('{}');
   });
 
+  test('aceita os eventos do ranking', async () => {
+    const nomes = ['ranking_aberto', 'ranking_posicao', 'ranking_recusa', 'festa', 'ajuda_aviso'];
+    const res = await post({ player: PLAYER, events: nomes.map((name, i) => event(i + 1, { name })) });
+    expect(await res.json()).toEqual({ gravados: nomes.length });
+  });
+
   test('reenvio do mesmo lote responde 200 { gravados: 0 } e nao duplica', async () => {
     const store = new MemoryEventos();
     const body = { player: PLAYER, events: [event(1), event(2)] };

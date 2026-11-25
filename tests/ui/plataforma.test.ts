@@ -49,4 +49,9 @@ describe('o botao voltar do Android', () => {
   test('sem nada aberto, poe o app em segundo plano', () => {
     expect(escolherVoltar({ album: false, loja: false, painel: false })).toBe('minimizar');
   });
+
+  test('a tela do ranking fecha antes do painel do jogo que ficou embaixo dela', () => {
+    expect(escolherVoltar({ album: false, loja: false, ranking: true, painel: true })).toBe('ranking');
+    expect(escolherVoltar({ album: false, loja: false, ranking: false, painel: true })).toBe('painel');
+  });
 });

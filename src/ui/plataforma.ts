@@ -38,14 +38,20 @@ export async function compartilharNoApp(base64: string, card: Pick<BanhoCard, 'f
 export interface AbertoNoVoltar {
   album: boolean;
   loja: boolean;
+  /** A tela do ranking, que pode estar por cima do painel de fim de partida. */
+  ranking?: boolean;
   /** Um painel do jogo que se fecha (ver `GameView.voltar`). */
   painel: boolean;
 }
 
-/** O que o voltar faz: fecha o de cima (album, loja, painel do jogo) ou, sem nada aberto, poe o app em segundo plano. */
-export function escolherVoltar(aberto: AbertoNoVoltar): 'album' | 'loja' | 'painel' | 'minimizar' {
+/**
+ * O que o voltar faz: fecha o de cima (album, loja, ranking, painel do jogo) ou, sem nada aberto, poe o app em
+ * segundo plano.
+ */
+export function escolherVoltar(aberto: AbertoNoVoltar): 'album' | 'loja' | 'ranking' | 'painel' | 'minimizar' {
   if (aberto.album) return 'album';
   if (aberto.loja) return 'loja';
+  if (aberto.ranking) return 'ranking';
   if (aberto.painel) return 'painel';
   return 'minimizar';
 }

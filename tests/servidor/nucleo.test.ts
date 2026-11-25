@@ -18,6 +18,10 @@ describe('impressao do nucleo (o que o conferidor do servidor usa)', () => {
     expect([...arquivos].sort()).toEqual(arquivos);
   });
 
+  test('pega tambem o conferidor do Classico (ranking)', () => {
+    expect(arquivosDoNucleo(RAIZ)).toContain('servidor/src/conferirClassico.ts');
+  });
+
   test('e um hexadecimal de 12 letras e nao muda entre duas chamadas', () => {
     const a = impressaoDoNucleo(RAIZ);
     expect(a).toMatch(/^[0-9a-f]{12}$/);

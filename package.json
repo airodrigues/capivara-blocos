@@ -18,7 +18,8 @@
     "publicar:banco": "wrangler d1 migrations apply capivara-blocos --config servidor/wrangler.toml --env publicado --remote",
     "publicar": "npm run build:publicado && wrangler deploy --config servidor/wrangler.toml --env publicado",
     "medicao": "node ferramentas/medicao.ts",
-    "robo": "node --import ./ferramentas/ts-gancho.mjs ferramentas/robo.ts"
+    "robo": "node --import ./ferramentas/ts-gancho.mjs ferramentas/robo.ts",
+    "cpu": "node --import ./ferramentas/ts-gancho.mjs ferramentas/cpu-classico.ts"
   },
   "dependencies": {
     "@capacitor/android": "^8.6.2",

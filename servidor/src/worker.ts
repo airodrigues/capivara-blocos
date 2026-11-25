@@ -1,20 +1,11 @@
 /**
- * O Worker da Cloudflare: liga as rotas de regra.ts ao placar e aos eventos no D1 (tabelas em migrations/).
+ * O Worker da Cloudflare: liga as rotas de regra.ts ao placar, aos eventos e ao ranking no D1 (tabelas em migrations/).
  * Localmente roda com `npm run servidor` (wrangler dev, D1 local, sem conta).
  */
 import type { EventRow, Eventos } from './eventos';
+// o pedaco do D1 que o placar, os eventos e o ranking usam, escrito em rankingD1.ts para nao depender dos tipos da Cloudflare
+import { D1Ranking, type D1Database } from './rankingD1';
 import { handle, type Placar } from './regra';
-
-/** O pedaco do D1 que o placar usa (escrito aqui para nao depender dos tipos da Cloudflare). */
-interface D1Statement {
-  bind(...values: unknown[]): D1Statement;
-  first<T>(): Promise<T | null>;
-  run(): Promise<unknown>;
-}
-interface D1Database {
-  prepare(query: string): D1Statement;
-  batch(statements: D1Statement[]): Promise<{ meta?: { changes?: number } }[]>;
-}
 
 interface Env {
   DB: D1Database;
@@ -59,6 +50,6 @@ export class D1Eventos implements Eventos {
 
 export default {
   fetch(request: Request, env: Env): Promise<Response> {
-    return handle(request, new D1Placar(env.DB), new Date(), new D1Eventos(env.DB));
+    return handle(request, new D1Placar(env.DB), new Date(), new D1Eventos(env.DB), { store: new D1Ranking(env.DB) });
   },
 };
