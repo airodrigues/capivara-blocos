@@ -97,6 +97,9 @@ export const GESTURES = ['pointerup', 'touchend', 'click', 'keydown'] as const;
  * A musica do jogo: um laco tocado entre dois pontos do arquivo, com ganho proprio.
  * Nenhuma falha de audio pode parar o jogo: os erros viram aviso no console.
  */
+/** Fracao do ganho da musica enquanto a festa do 1o lugar toca por cima (ver `setDucked`). */
+export const MUSIC_DUCK = 0.25;
+
 export class Music {
   readonly config: MusicConfig;
   private ctx: AudioContext | null = null;
@@ -107,6 +110,7 @@ export class Music {
   private isEnabled: boolean;
   private on = false;
   private isMuted = false;
+  private isDucked = false;
   private startedAt = 0;
   private startedFrom = 0;
 
@@ -235,7 +239,19 @@ export class Music {
     this.isMuted = muted;
     if (!this.ctx || !this.gainNode) return;
     // rampa curta para a troca nao dar estalo
-    this.gainNode.gain.setTargetAtTime(muted ? 0 : this.config.gain, this.ctx.currentTime, 0.015);
+    this.gainNode.gain.setTargetAtTime(this.targetGain(), this.ctx.currentTime, 0.015);
+  }
+
+  /** Abaixa a musica enquanto a festa do 1o lugar toca por cima, e volta depois, com rampa macia. */
+  setDucked(ducked: boolean): void {
+    this.isDucked = ducked;
+    if (!this.ctx || !this.gainNode) return;
+    this.gainNode.gain.setTargetAtTime(this.targetGain(), this.ctx.currentTime, 0.08);
+  }
+
+  private targetGain(): number {
+    if (this.isMuted) return 0;
+    return this.isDucked ? this.config.gain * MUSIC_DUCK : this.config.gain;
   }
 
   get muted(): boolean {
@@ -266,7 +282,7 @@ export class Music {
     if (!this.ctx) {
       this.ctx = new AudioContext();
       this.gainNode = this.ctx.createGain();
-      this.gainNode.gain.value = this.isMuted ? 0 : this.config.gain;
+      this.gainNode.gain.value = this.targetGain();
       this.gainNode.connect(this.ctx.destination);
     }
     return this.ctx;

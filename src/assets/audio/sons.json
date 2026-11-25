@@ -117,6 +117,16 @@
       "ms": 35,
       "bytes": 3132,
       "origem": "audio/conceitos/arrastar_3_tique_vinil.wav"
+    },
+    {
+      "id": "festa",
+      "arquivo": "festa.wav",
+      "camada": "Recompensa",
+      "quando": "Festa do 1º lugar da semana (4 s, por cima da música, que abaixa).",
+      "ms": 4000,
+      "bytes": 768078,
+      "estereo": true,
+      "origem": "orientacoes/retorno/musica/festa_vitoria_chatgpt_02.flac (0 a 4 s, sumindo de 3,3 a 4 s; ChatGPT, licença em festa_origem.txt)"
     }
   ],
   "combo": {

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { Music, MUSIC_ENABLED_KEY, loopPosition, musicEnabledFrom, parseMusicConfig, snapToSample } from '../../src/audio/music';
+import { MUSIC_DUCK, Music, MUSIC_ENABLED_KEY, loopPosition, musicEnabledFrom, parseMusicConfig, snapToSample } from '../../src/audio/music';
 import musicaJson from '../../src/assets/audio/musica.json?raw';
 
 const valid = { arquivo: 'musica.m4a', laco: { inicio_s: 0.5, fim_s: 80.490917 }, ganho: 0.3162 };
@@ -142,8 +142,14 @@ describe('escolha do jogador: musica ligada ou desligada', () => {
         created++;
         lastContext = this;
       }
+      gains: { gain: { value: number; targets: number[] } }[] = [];
       createGain() {
-        return { gain: { value: 1, setTargetAtTime: () => undefined }, connect: () => undefined };
+        const node = {
+          gain: { value: 1, targets: [] as number[], setTargetAtTime: (v: number) => void node.gain.targets.push(v) },
+          connect: () => undefined,
+        };
+        this.gains.push(node);
+        return node;
       }
       resume() {
         resumes++;
@@ -227,6 +233,30 @@ describe('escolha do jogador: musica ligada ou desligada', () => {
       expect(created).toBe(1);
       music.setEnabled(false);
       expect(music.playing).toBe(false);
+    });
+
+    test('durante a festa a musica abaixa e depois volta; o mudo continua mandando', () => {
+      const music = new Music(config, fakeStorage());
+      music.setEnabled(true);
+      const gain = lastContext!.gains[0].gain;
+      expect(gain.value).toBe(config.gain);
+      music.setDucked(true);
+      expect(gain.targets).toEqual([config.gain * MUSIC_DUCK]);
+      music.setMuted(true);
+      expect(gain.targets.at(-1)).toBe(0);
+      music.setMuted(false);
+      expect(gain.targets.at(-1)).toBe(config.gain * MUSIC_DUCK);
+      music.setDucked(false);
+      expect(gain.targets.at(-1)).toBe(config.gain);
+      expect(MUSIC_DUCK).toBeGreaterThan(0);
+      expect(MUSIC_DUCK).toBeLessThan(0.5);
+    });
+
+    test('abaixar antes de o audio existir vale quando ele for criado', () => {
+      const music = new Music(config, fakeStorage());
+      music.setDucked(true);
+      music.setEnabled(true);
+      expect(lastContext!.gains[0].gain.value).toBe(config.gain * MUSIC_DUCK);
     });
 
     test('em segundo plano o audio para; ao voltar, continua', async () => {

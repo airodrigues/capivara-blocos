@@ -238,8 +238,8 @@ class PieceView extends Container {
 
 /** O audio do jogo: a musica e os efeitos, cada um com sua chave no painel de configuracoes. */
 export interface GameAudio {
-  music: Pick<Music, 'enabled' | 'setEnabled'>;
-  sfx: Pick<Sfx, 'enabled' | 'setEnabled' | 'play' | 'clear' | 'tick'>;
+  music: Pick<Music, 'enabled' | 'setEnabled' | 'setDucked'>;
+  sfx: Pick<Sfx, 'enabled' | 'setEnabled' | 'play' | 'clear' | 'tick' | 'parar'>;
 }
 
 /** A tela do album, que e HTML e CSS por cima do jogo (ver albumScreen.ts). */
@@ -3086,7 +3086,16 @@ export class GameView {
       this.festaView = new FestaView({ A: tex.festa_a, B: tex.festa_b, C: tex.festa_c }, FESTA_MEDIDAS);
       this.root.addChild(this.festaView);
     }
-    this.festaView.tocar(createRng((seed ^ Date.now()) >>> 0), () => undefined);
+    // uma festa por vez: a anterior acaba (e devolve a musica) antes da nova
+    this.festaView.pular();
+    // a musica da vitoria (4 s, segue a chave Efeitos) por cima do chorinho, que abaixa e volta no fim; se o jogador
+    // pular a festa, ela some numa rampa curta
+    this.audio?.music.setDucked(true);
+    this.audio?.sfx.play('festa', { paravel: true });
+    this.festaView.tocar(createRng((seed ^ Date.now()) >>> 0), () => {
+      this.audio?.sfx.parar('festa', 0.25);
+      this.audio?.music.setDucked(false);
+    });
   }
 
   /** So no `npm run dev`: toca a festa por cima do que estiver na tela, para conferir (atalho em main.ts). */

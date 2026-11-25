@@ -14,10 +14,10 @@ const original = JSON.parse(sonsJson) as {
 const config = parseSfxConfig(original);
 
 describe('leitura do sons.json', () => {
-  test('le os 13 sons, as 6 notas do combo e o arpejo de eliminar do arquivo copiado para o jogo', () => {
+  test('le os 14 sons, as 6 notas do combo e o arpejo de eliminar do arquivo copiado para o jogo', () => {
     expect(config.sounds.map((sound) => sound.id)).toEqual([
       'pegar', 'encaixar', 'invalido', 'botao', 'capi_suspiro', 'capi_guincho', 'respingo',
-      'combo_marimba', 'laranjinha', 'amigo_novo', 'fim_partida', 'recorde', 'arrastar_tique',
+      'combo_marimba', 'laranjinha', 'amigo_novo', 'fim_partida', 'recorde', 'arrastar_tique', 'festa',
     ]);
     expect(config.combo).toEqual({ sample: 'combo_marimba', semitones: [0, 2, 4, 7, 9, 12] });
     expect(config.clear).toEqual({ sample: 'combo_marimba', semitones: [0, 4, 7, 12], interval: 0.075, gains: [0.8, 0.8, 0.8, 1] });
@@ -176,8 +176,9 @@ describe('tocar', () => {
     start(at: number) {
       this.startedAt = at;
     }
-    stop() {
-      /* nada */
+    stoppedAt: number | null = null;
+    stop(at = 0) {
+      this.stoppedAt = at;
     }
   }
   class FakeContext {
@@ -276,11 +277,11 @@ describe('tocar', () => {
     const target = fakeTarget();
     sfx.arm(target);
     await settle();
-    expect(fetched).toHaveLength(13);
+    expect(fetched).toHaveLength(14);
     expect(created).toBe(0);
     target.listeners.get('pointerup')!();
     await settle();
-    expect(fetched).toHaveLength(13);
+    expect(fetched).toHaveLength(14);
     expect(sfx.ready).toBe(true);
   });
 
@@ -396,5 +397,35 @@ describe('tocar', () => {
     sfx.play('nao_existe');
     expect(sfx.log.map((shot) => shot.id)).toEqual(['pegar']);
     expect(sfx.ready).toBe(false);
+  });
+
+  test('a festa pode ser parada no meio: o som some numa rampa curta e para', async () => {
+    const { sfx, ctx } = make();
+    sfx.unlock();
+    await settle();
+    sfx.play('festa', { paravel: true });
+    const source = ctx().sources[0];
+    const own = source.connected[0] as FakeNode;
+    expect(own.connected).toEqual([sfx.nodes.gain]);
+    expect(own.gain.value).toBe(1);
+    sfx.parar('festa', 0.2);
+    expect(own.gain.targets).toEqual([0]);
+    expect(source.stoppedAt).toBeCloseTo(10.2, 9);
+    // parado uma vez, nao para de novo; e quem nao esta tocando nao e parado
+    source.stoppedAt = null;
+    sfx.parar('festa');
+    sfx.parar('botao');
+    expect(source.stoppedAt).toBeNull();
+  });
+
+  test('o som que terminou sozinho sai da lista dos que podem ser parados', async () => {
+    const { sfx, ctx } = make();
+    sfx.unlock();
+    await settle();
+    sfx.play('festa', { paravel: true });
+    const source = ctx().sources[0];
+    source.onended?.();
+    sfx.parar('festa');
+    expect(source.stoppedAt).toBeNull();
   });
 });

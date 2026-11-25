@@ -136,6 +136,8 @@ interface Pending {
   id: string;
   rate: number;
   gain: number;
+  /** O som pode ser parado no meio (ver `parar`). */
+  paravel: boolean;
   /** Instante, no relogio `now`, em que o som deveria comecar. */
   due: number;
 }
@@ -170,6 +172,8 @@ export class Sfx {
   private failed = new Set<string>();
   private loading: Promise<void> | null = null;
   private pending: Pending[] = [];
+  /** Os sons paraveis que estao tocando, com o no de ganho de cada um (para sumir numa rampa). */
+  private paraveis = new Map<string, Set<{ source: AudioBufferSourceNode; gain: GainNode }>>();
 
   constructor(private readonly host: AudioHost, options: SfxOptions = {}) {
     this.config = options.config ?? parseSfxConfig(JSON.parse(sonsJson));
@@ -263,14 +267,32 @@ export class Sfx {
   /**
    * Toca um som pelo `id`. `rate` muda a velocidade (e a altura), `delay` atrasa o comeco em segundos.
    * Pedido antes de o audio estar pronto (o primeiro toque do jogo), o som espera e ainda toca se der tempo.
+   * Com `paravel`, o som pode ser cortado no meio por `parar` (a festa, que um toque pula).
    */
-  play(id: string, { rate = 1, gain = 1, delay = 0 }: { rate?: number; gain?: number; delay?: number } = {}): void {
+  play(id: string, { rate = 1, gain = 1, delay = 0, paravel = false }: { rate?: number; gain?: number; delay?: number; paravel?: boolean } = {}): void {
     if (!this.isEnabled) return;
-    const shot: Pending = { id, rate, gain, due: this.now() + delay * 1000 };
+    const shot: Pending = { id, rate, gain, paravel, due: this.now() + delay * 1000 };
     if (this.start(shot)) return;
     this.pending = this.pending.filter((other) => !this.isLate(other));
     // com o jogo em segundo plano a musica suspende o contexto: o som espera, sem forcar o audio a voltar
     this.pending.push(shot);
+  }
+
+  /** Para o som paravel `id` que estiver tocando (ou esperando o audio), sumindo em `fade` segundos. */
+  parar(id: string, fade = 0.12): void {
+    this.pending = this.pending.filter((shot) => shot.id !== id);
+    const tocando = this.paraveis.get(id);
+    const ctx = this.ctx;
+    if (!tocando || !ctx) return;
+    for (const { source, gain } of tocando) {
+      try {
+        gain.gain.setTargetAtTime(0, ctx.currentTime, fade / 4);
+        source.stop(ctx.currentTime + fade);
+      } catch (error) {
+        console.warn(`efeitos: erro ao parar ${id}`, error);
+      }
+    }
+    tocando.clear();
   }
 
   /** Nota do combo no nivel dado (nivel 1 = do; sobe ate a sexta nota). */
@@ -305,16 +327,23 @@ export class Sfx {
       source.buffer = buffer;
       source.playbackRate.value = shot.rate;
       let last: AudioNode = source;
-      if (shot.gain !== 1) {
+      if (shot.gain !== 1 || shot.paravel) {
         const gain = ctx.createGain();
         gain.gain.value = shot.gain;
         source.connect(gain);
         last = gain;
+        if (shot.paravel) {
+          const set = this.paraveis.get(shot.id) ?? new Set();
+          this.paraveis.set(shot.id, set);
+          set.add({ source, gain });
+        }
       }
       last.connect(this.gainNode);
       source.onended = () => {
         source.disconnect();
         if (last !== source) last.disconnect();
+        const set = this.paraveis.get(shot.id);
+        if (set) for (const item of set) if (item.source === source) set.delete(item);
       };
       source.start(at);
       this.log.push({ id: shot.id, at, rate: shot.rate, gain: shot.gain });

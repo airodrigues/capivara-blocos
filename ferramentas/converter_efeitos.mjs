@@ -1,4 +1,5 @@
-// Converte os efeitos escolhidos (WAV) para AAC 64 kbps mono e copia o sons.json para o jogo.
+// Converte os efeitos escolhidos (WAV) para AAC 64 kbps mono (ou 96 kbps estereo, no som com `estereo: true`, como a
+// festa) e copia o sons.json para o jogo.
 //
 // Uso (a partir da pasta do prototipo):
 //   node ferramentas/converter_efeitos.mjs                       # usa os padroes abaixo
@@ -23,7 +24,8 @@ let aac = 0;
 for (const som of sons) {
   const de = join(origem, som.arquivo);
   const para = join(saida, `${som.id}.m4a`);
-  execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', de, '-c:a', 'aac', '-b:a', '64k', '-ac', '1', '-movflags', '+faststart', para]);
+  const canais = som.estereo ? ['-b:a', '96k', '-ac', '2'] : ['-b:a', '64k', '-ac', '1'];
+  execFileSync('ffmpeg', ['-v', 'error', '-y', '-i', de, '-c:a', 'aac', ...canais, '-movflags', '+faststart', para]);
   wav += statSync(de).size;
   aac += statSync(para).size;
   console.log(`${som.id}: ${statSync(de).size} -> ${statSync(para).size} bytes`);
