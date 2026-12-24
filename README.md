@@ -1,4 +1,4 @@
-# Capivara Blocos
+# ![Capivara Blocos](./.github/capa.jpg)
 
 Um banho termal, um tabuleiro de 8×8 e três peças por vez. Cada casa ocupada é uma capivara. Complete uma linha ou coluna para liberar espaço sem deslocar as outras peças.
 
