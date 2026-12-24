@@ -1,6 +1,15 @@
-# Capivara Blocos — protótipo M0
+# Capivara Blocos
 
-Puzzle de blocos 8×8 em que cada célula é uma capivara num banho termal. Este é o marco M0 do plano: uma partida completa do modo Clássico, jogável no navegador, com arte provisória.
+Um banho termal, um tabuleiro de 8×8 e três peças por vez. Cada casa ocupada é uma capivara. Complete uma linha ou coluna para liberar espaço sem deslocar as outras peças.
+
+**TypeScript · PixiJS · Capacitor · Cloudflare Workers · D1**
+
+## Dois jeitos de jogar
+
+- **Clássico** — Encaixe as peças sem girá-las e tente superar seu recorde. O navegador guarda a partida em andamento.
+- **Banho do Dia** — Encare o desafio diário. Com o servidor configurado, o placar pode conferir a partida reproduzindo as jogadas.
+
+A [lógica do tabuleiro](src/core/) é independente da [interface em PixiJS](src/ui/). Isso permite que o [servidor](servidor/) confira as jogadas e que os [robôs de teste](src/robo/) simulem partidas sem abrir o navegador.
 
 ## Como rodar
 
@@ -72,7 +81,9 @@ A lógica fica em `src/robo/`. As versões do gerador são `SpawnRules` passadas
 | `tests/e2e/` | Teste opcional que joga no navegador com Playwright. |
 | `docs/superpowers/plans/` | Plano de implementação do M0. |
 
-## O que está no M0
+## Registro da primeira versão (M0)
+
+As regras abaixo descrevem o protótipo original. Veja os ajustes posteriores no final desta seção.
 
 - Tabuleiro 8×8, bandeja de 3 peças sem rotação, 27 formas.
 - Pontuação `10·n + 100·L²·M`, combo e bônus de banho vazio.
@@ -83,11 +94,11 @@ A lógica fica em `src/robo/`. As versões do gerador são `SpawnRules` passadas
 - `replay(seed, moves)` refaz a partida a partir da semente e das jogadas (base da conferência de placar no servidor).
 - Partida de estreia: na primeira abertura, uma linha quase cheia e uma jogada guiada mostram a regra ("linha ou coluna cheia some, o resto fica onde está"). O botão "?" reabre a explicação.
 
-## O que ficou fora
+### Fora do escopo inicial do M0
 
 Banho do Dia, servidor, amigos, loja, missões, ajudas (reviver, troca, chuveirada), som e anúncios.
 
-## Diferenças em relação à especificação
+### Ajustes posteriores ao protótipo
 
 - Peças de 4 e 5 de comprimento aparecem um pouco menores que 0,6 na bandeja, para não invadir o espaço vizinho.
 - A orelha que mexe não foi feita: cada pose é uma imagem única.
@@ -103,3 +114,7 @@ Banho do Dia, servidor, amigos, loja, missões, ajudas (reviver, troca, chuveira
   - o amigo repetido vale **5**.
 
   Os valores do plano ficam em `PLAN_SPAWN_RULES`, para o robô comparar.
+
+---
+
+[Mais projetos de Alexandre Iglesias Rodrigues](https://github.com/airodrigues)
