@@ -1,5 +1,9 @@
 # ![Capivara Blocos](./.github/capa.jpg)
 
+<p align="center">
+  <a href="https://capivara.maonarodaweb.com.br/"><img src="./.github/botao.svg" alt="Jogar agora" width="168"></a>
+</p>
+
 Um banho termal, um tabuleiro de 8×8 e três peças por vez. Cada casa ocupada é uma capivara. Complete uma linha ou coluna para liberar espaço sem deslocar as outras peças.
 
 **TypeScript · PixiJS · Capacitor · Cloudflare Workers · D1**
